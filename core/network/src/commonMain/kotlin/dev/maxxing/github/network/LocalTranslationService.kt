@@ -27,7 +27,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Client for translating GitHub content (READMEs, descriptions, issues, comments, releases)
- * using a local PLaMo-2-Translate model hosted via Ollama or llama.cpp (`llama-server`).
+ * using a local PLaMo-3-Translate model (PFML3 format) hosted via Ollama or llama.cpp (`llama-server`).
  */
 class LocalTranslationService(
     private val httpClient: HttpClient = createDefaultTranslationHttpClient()
@@ -96,7 +96,7 @@ class LocalTranslationService(
     }
 
     /**
-     * Translates plain text or Markdown using the configured local PLaMo-2-Translate server.
+     * Translates plain text or Markdown using the configured local PLaMo-3-Translate server.
      * Fenced code blocks are preserved verbatim and long documents are chunked on paragraph boundaries.
      */
     suspend fun translateMarkdown(
@@ -107,7 +107,7 @@ class LocalTranslationService(
         val baseUrl = normalizeBaseUrl(prefs.baseUrl)
             ?: return Result.failure(IllegalArgumentException("Invalid translation server URL"))
         val model = prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
-        val targetLang = normalizeLanguageName(prefs.targetLanguage)
+        val targetLang = normalizeLanguageCode(prefs.targetLanguage)
         val cacheKey = "${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
 
         cacheMutex.withLock {
@@ -127,13 +127,11 @@ class LocalTranslationService(
                                 if (!hasTranslatableText(chunk)) {
                                     append(chunk)
                                 } else {
-                                    val sourceLang = detectSourceLanguage(chunk, targetLang)
                                     val out = requestTranslation(
                                         baseUrl = baseUrl,
                                         backend = prefs.backend,
                                         model = model,
                                         text = chunk,
-                                        sourceLang = sourceLang,
                                         targetLang = targetLang
                                     )
                                     append(out)
@@ -167,10 +165,9 @@ class LocalTranslationService(
         backend: TranslationBackend,
         model: String,
         text: String,
-        sourceLang: String,
         targetLang: String
     ): String {
-        val prompt = buildPlamoPrompt(text, sourceLang, targetLang)
+        val prompt = buildPlamo3Prompt(text, targetLang)
         val maxTokens = adaptiveMaxTokens(text)
         return when (backend) {
             TranslationBackend.OLLAMA -> {
@@ -270,7 +267,7 @@ class LocalTranslationService(
         private const val MAX_CACHE_ENTRIES = 128
         internal const val MAX_CHUNK_CHARS = 1200
         private const val MAX_OUTPUT_TOKENS = 2048
-        internal val PLAMO_STOP_TOKENS = listOf("<|plamo:op|>")
+        internal val PLAMO_STOP_TOKENS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
 
         internal fun createDefaultTranslationHttpClient(): HttpClient = createDefaultPlatformHttpClient {
             install(ContentNegotiation) {
@@ -293,44 +290,25 @@ class LocalTranslationService(
             return trimmed
         }
 
-        internal fun normalizeLanguageName(lang: String): String = when (lang.trim().lowercase()) {
-            "ja", "japanese", "日本語" -> "Japanese"
-            "en", "english", "英語" -> "English"
-            else -> lang.trim().ifBlank { TranslationPreferences.DEFAULT_TARGET_LANGUAGE }
+        internal fun normalizeLanguageCode(lang: String): String = when (lang.trim().lowercase()) {
+            "ja", "japanese", "日本語" -> "ja"
+            "en", "english", "英語" -> "en"
+            else -> lang.trim().lowercase().ifBlank { TranslationPreferences.DEFAULT_TARGET_LANGUAGE }
         }
 
-        internal fun buildPlamoPrompt(text: String, sourceLang: String, targetLang: String): String {
-            val src = normalizeLanguageName(sourceLang)
-            val tgt = normalizeLanguageName(targetLang)
+        /**
+         * Builds a PFML3 translation prompt for PLaMo-3-Translate.
+         * Does not prepend `<|plamo:bos|>` because Ollama / llama.cpp add BOS automatically.
+         */
+        internal fun buildPlamo3Prompt(text: String, targetLang: String): String {
+            val tgt = normalizeLanguageCode(targetLang)
             return buildString {
-                append("<|plamo:op|>dataset\n")
-                append("translation\n")
-                append("<|plamo:op|>input lang=")
-                append(src)
-                append('\n')
+                append("<|plamo:tag|>dataset<|plamo:msg|>translation")
+                append("<|plamo:tag|>input<|plamo:msg|>")
                 append(text.trim())
-                append('\n')
-                append("<|plamo:op|>output lang=")
+                append("<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>")
                 append(tgt)
-                append('\n')
-            }
-        }
-
-        internal fun detectSourceLanguage(text: String, targetLang: String): String {
-            var kanaCount = 0
-            var nonWhitespace = 0
-            for (ch in text) {
-                if (ch.isWhitespace()) continue
-                nonWhitespace++
-                if (ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF') {
-                    kanaCount++
-                }
-            }
-            val isJapanese = nonWhitespace > 0 && (kanaCount.toDouble() / nonWhitespace) >= 0.12
-            return if (isJapanese) {
-                if (targetLang.equals("Japanese", ignoreCase = true)) "English" else "Japanese"
-            } else {
-                "English"
+                append("<|plamo:msg|>")
             }
         }
 

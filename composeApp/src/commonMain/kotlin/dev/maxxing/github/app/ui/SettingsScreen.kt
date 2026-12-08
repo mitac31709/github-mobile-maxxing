@@ -1275,13 +1275,15 @@ private fun GeneralSettingsPage(
                             modifier = Modifier.weight(1f)
                         )
                         MaxxingDropdownSelector(
-                            options = listOf("Japanese", "English"),
-                            selected = if (translationPrefs.targetLanguage.equals("English", ignoreCase = true)) "English" else "Japanese",
+                            options = listOf("ja", "en"),
+                            selected = if (translationPrefs.targetLanguage.equals("en", ignoreCase = true) ||
+                                translationPrefs.targetLanguage.equals("English", ignoreCase = true)
+                            ) "en" else "ja",
                             onSelect = { nextLang ->
                                 onUpdateTranslationPrefs(translationPrefs.copy(targetLanguage = nextLang))
                             },
                             labelProvider = { code ->
-                                if (code == "English") strings.translationTargetLangEn else strings.translationTargetLangJa
+                                if (code == "en") strings.translationTargetLangEn else strings.translationTargetLangJa
                             }
                         )
                     }

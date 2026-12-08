@@ -30,10 +30,10 @@ class LocalTranslationServiceTest {
     }
 
     @Test
-    fun buildPlamoPromptFormatsExpectedTags() {
-        val prompt = LocalTranslationService.buildPlamoPrompt("Hello world", "en", "ja")
+    fun buildPlamo3PromptFormatsExpectedPfml3Tags() {
+        val prompt = LocalTranslationService.buildPlamo3Prompt("Hello world", "ja")
         assertEquals(
-            "<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\nHello world\n<|plamo:op|>output lang=Japanese\n",
+            "<|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input<|plamo:msg|>Hello world<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja<|plamo:msg|>",
             prompt
         )
     }
@@ -68,7 +68,7 @@ class LocalTranslationServiceTest {
             requestCount++
             assertEquals("http://127.0.0.1:11434/api/generate", request.url.toString())
             val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
-            assertEquals("plamo-2-translate", body["model"]?.jsonPrimitive?.content)
+            assertEquals("plamo-3-translate", body["model"]?.jsonPrimitive?.content)
             assertEquals(true, body["raw"]?.jsonPrimitive?.booleanOrNull)
             assertEquals(false, body["stream"]?.jsonPrimitive?.booleanOrNull)
             val prompt = body["prompt"]?.jsonPrimitive?.content.orEmpty()
@@ -86,8 +86,8 @@ class LocalTranslationServiceTest {
             enabled = true,
             backend = TranslationBackend.OLLAMA,
             baseUrl = "http://127.0.0.1:11434/",
-            modelName = "plamo-2-translate",
-            targetLanguage = "Japanese"
+            modelName = "plamo-3-translate",
+            targetLanguage = "ja"
         )
         val input = "Hello world\n```kotlin\nval x = 1\n```\nThe end"
 
@@ -120,8 +120,8 @@ class LocalTranslationServiceTest {
             enabled = true,
             backend = TranslationBackend.LLAMA_CPP,
             baseUrl = "http://127.0.0.1:8080",
-            modelName = "plamo-2-translate",
-            targetLanguage = "Japanese"
+            modelName = "plamo-3-translate",
+            targetLanguage = "ja"
         )
 
         val result = service.translateMarkdown("Test output", prefs).getOrThrow()
@@ -133,7 +133,7 @@ class LocalTranslationServiceTest {
         val engine = MockEngine { request ->
             assertEquals("http://127.0.0.1:11434/api/tags", request.url.toString())
             respond(
-                content = """{"models":[{"name":"plamo-2-translate:latest"}]}""",
+                content = """{"models":[{"name":"plamo-3-translate:latest"}]}""",
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, "application/json")
             )
@@ -145,6 +145,6 @@ class LocalTranslationServiceTest {
 
         val ok = service.checkConnection(TranslationPreferences(baseUrl = "http://127.0.0.1:11434"))
         assertTrue(ok.reachable)
-        assertEquals(listOf("plamo-2-translate:latest"), ok.availableModels)
+        assertEquals(listOf("plamo-3-translate:latest"), ok.availableModels)
     }
 }

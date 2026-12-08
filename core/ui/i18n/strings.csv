@@ -1149,7 +1149,7 @@ featureRepoInsightsNotice,,Detailed contributor and commit graphs require GitHub
 # Local Translation (PLaMo-Translate)
 translationSectionTitle,,Local Translation (PLaMo-Translate),ローカル翻訳（PLaMo-Translate）,本地翻译（PLaMo-Translate）,本地翻譯（PLaMo-Translate）
 translationEnableTitle,,Enable local translation,ローカル翻訳を有効にする,启用本地翻译,啟用本地翻譯
-translationEnableDesc,,"Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-2-Translate model.",ローカルの PLaMo-2-Translate モデルで README・説明・Issue・コメント・Release を翻訳します。,使用本地 PLaMo-2-Translate 模型翻译 README、简介、Issue、评论和 Release。,使用本地 PLaMo-2-Translate 模型翻譯 README、簡介、Issue、留言與 Release。
+translationEnableDesc,,"Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-3-Translate model.",ローカルの PLaMo-3-Translate モデルで README・説明・Issue・コメント・Release を翻訳します。,使用本地 PLaMo-3-Translate 模型翻译 README、简介、Issue、评论和 Release。,使用本地 PLaMo-3-Translate 模型翻譯 README、簡介、Issue、留言與 Release。
 translationBackendLabel,,Inference backend,推論バックエンド,推理后端,推理後端
 translationBackendOllama,,Ollama API,Ollama サーバー,Ollama 接口,Ollama 介面
 translationBackendLlamaCpp,,llama.cpp server,llama.cpp サーバー,llama.cpp 服务器,llama.cpp 伺服器

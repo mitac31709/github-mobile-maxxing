@@ -1106,7 +1106,7 @@ translationBackendLlamaCpp	llama.cpp server
 translationBackendOllama	Ollama API
 translationConnectionFailed	Connection failed: zqa1
 translationConnectionSuccess	Connected: zqa1
-translationEnableDesc	Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-2-Translate model.
+translationEnableDesc	Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-3-Translate model.
 translationEnableTitle	Enable local translation
 translationFailed	Failed to translate content
 translationModelNameLabel	Model name

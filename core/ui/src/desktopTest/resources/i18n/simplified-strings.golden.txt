@@ -1106,7 +1106,7 @@ translationBackendLlamaCpp	llama.cpp 服务器
 translationBackendOllama	Ollama 接口
 translationConnectionFailed	连接失败: zqa1
 translationConnectionSuccess	连接成功: zqa1
-translationEnableDesc	使用本地 PLaMo-2-Translate 模型翻译 README、简介、Issue、评论和 Release。
+translationEnableDesc	使用本地 PLaMo-3-Translate 模型翻译 README、简介、Issue、评论和 Release。
 translationEnableTitle	启用本地翻译
 translationFailed	翻译失败
 translationModelNameLabel	模型名称

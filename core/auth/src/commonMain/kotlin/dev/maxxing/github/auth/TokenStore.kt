@@ -68,8 +68,8 @@ data class TranslationPreferences(
     companion object {
         const val DEFAULT_BASE_URL = "http://127.0.0.1:11434"
         const val DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8080"
-        const val DEFAULT_MODEL_NAME = "plamo-2-translate"
-        const val DEFAULT_TARGET_LANGUAGE = "Japanese"
+        const val DEFAULT_MODEL_NAME = "plamo-3-translate"
+        const val DEFAULT_TARGET_LANGUAGE = "ja"
     }
 }
 
