@@ -54,6 +54,7 @@ data class UpdatePreferences(
 @Serializable
 enum class TranslationBackend {
     ON_DEVICE,
+    GOOGLE_TRANSLATE,
     OLLAMA,
     LLAMA_CPP
 }

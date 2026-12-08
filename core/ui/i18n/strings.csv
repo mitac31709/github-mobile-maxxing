@@ -1152,6 +1152,7 @@ translationEnableTitle,,Enable local translation,ローカル翻訳を有効に�
 translationEnableDesc,,"Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-3-Translate model.",ローカルの PLaMo-3-Translate モデルで README・説明・Issue・コメント・Release を翻訳します。,使用本地 PLaMo-3-Translate 模型翻译 README、简介、Issue、评论和 Release。,使用本地 PLaMo-3-Translate 模型翻譯 README、簡介、Issue、留言與 Release。
 translationBackendLabel,,Inference backend,推論バックエンド,推理后端,推理後端
 translationBackendOnDevice,,On-device (PLaMo-3 0.8B),端末内実行（PLaMo-3 0.8B）,端侧本地运行（PLaMo-3 0.8B）,裝置端執行（PLaMo-3 0.8B）
+translationBackendGoogle,,Google Translate (Fast),Google 翻訳（高速・DL不要）,Google 翻译（快速・免下载）,Google 翻譯（快速・免下載）
 translationBackendOllama,,Ollama API,Ollama サーバー,Ollama 接口,Ollama 介面
 translationBackendLlamaCpp,,llama.cpp server,llama.cpp サーバー,llama.cpp 服务器,llama.cpp 伺服器
 translationOneTapSetup,,Download & Enable PLaMo-3 0.8B (~547 MB),PLaMo-3 0.8B をダウンロードして有効化（約 547 MB）,下载并启用 PLaMo-3 0.8B（约 547 MB）,下載並啟用 PLaMo-3 0.8B（約 547 MB）

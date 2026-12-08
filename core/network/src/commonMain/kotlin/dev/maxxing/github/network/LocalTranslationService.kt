@@ -6,10 +6,13 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
+import io.ktor.http.Parameters
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -31,7 +34,8 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class LocalTranslationService(
     private val httpClient: HttpClient = createDefaultTranslationHttpClient(),
-    val onDeviceEngine: OnDevicePlamoEngine = OnDevicePlamoEngine()
+    val onDeviceEngine: OnDevicePlamoEngine = OnDevicePlamoEngine(),
+    private val diskCache: PersistentCacheStore = NoOpPersistentCacheStore
 ) {
     private val cacheMutex = Mutex()
     private val cache = LinkedHashMap<String, String>(MAX_CACHE_ENTRIES)
@@ -57,11 +61,22 @@ class LocalTranslationService(
                 OnDeviceModelState.NotDownloaded -> ConnectionCheckResult(false, "Model not downloaded")
             }
         }
+        if (prefs.backend == TranslationBackend.GOOGLE_TRANSLATE) {
+            return try {
+                val sample = requestGoogleTranslate("Hello", "ja")
+                ConnectionCheckResult(sample.isNotBlank(), "Google Translate OK")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ConnectionCheckResult(false, e.message ?: "Connection failed")
+            }
+        }
         val baseUrl = normalizeBaseUrl(prefs.baseUrl)
             ?: return ConnectionCheckResult(false, "Invalid server URL (must start with http:// or https://)")
         return try {
             when (prefs.backend) {
                 TranslationBackend.ON_DEVICE -> ConnectionCheckResult(true, "PLaMo-3 0.8B")
+                TranslationBackend.GOOGLE_TRANSLATE -> ConnectionCheckResult(true, "Google Translate")
                 TranslationBackend.OLLAMA -> {
                     val res = httpClient.get("$baseUrl/api/tags")
                     if (!res.status.isSuccess()) {
@@ -115,35 +130,51 @@ class LocalTranslationService(
         onPartialResult: ((String) -> Unit)? = null
     ): Result<String> {
         if (content.isBlank()) return Result.success(content)
-        val baseUrl = if (prefs.backend == TranslationBackend.ON_DEVICE) {
-            "on-device"
-        } else {
-            normalizeBaseUrl(prefs.baseUrl)
+        val baseUrl = when (prefs.backend) {
+            TranslationBackend.ON_DEVICE -> "on-device"
+            TranslationBackend.GOOGLE_TRANSLATE -> "google-translate"
+            TranslationBackend.OLLAMA, TranslationBackend.LLAMA_CPP -> normalizeBaseUrl(prefs.baseUrl)
                 ?: return Result.failure(IllegalArgumentException("Invalid translation server URL"))
         }
-        val model = if (prefs.backend == TranslationBackend.ON_DEVICE) {
-            OnDevicePlamoEngine.DEFAULT_MODEL_FILE_NAME
-        } else {
-            prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+        val model = when (prefs.backend) {
+            TranslationBackend.ON_DEVICE -> OnDevicePlamoEngine.DEFAULT_MODEL_FILE_NAME
+            TranslationBackend.GOOGLE_TRANSLATE -> "google"
+            TranslationBackend.OLLAMA, TranslationBackend.LLAMA_CPP ->
+                prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
         }
         val targetLang = normalizeLanguageCode(prefs.targetLanguage)
         val cacheKey = "${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
+        val diskKey = "tr_v1_${cacheKey.hashCode().toUInt().toString(16)}_${content.length}"
 
         cacheMutex.withLock {
             cache[cacheKey]?.let { return Result.success(it) }
         }
+        diskCache.read(diskKey)?.takeIf { it.isNotBlank() }?.let { cachedDisk ->
+            cacheMutex.withLock { cache[cacheKey] = cachedDisk }
+            return Result.success(cachedDisk)
+        }
 
         return try {
-            val chunkLimit = if (prefs.backend == TranslationBackend.ON_DEVICE) {
-                ON_DEVICE_CHUNK_CHARS
-            } else {
-                MAX_CHUNK_CHARS
+            val chunkLimit = when (prefs.backend) {
+                TranslationBackend.ON_DEVICE -> ON_DEVICE_CHUNK_CHARS
+                TranslationBackend.GOOGLE_TRANSLATE -> GOOGLE_CHUNK_CHARS
+                TranslationBackend.OLLAMA, TranslationBackend.LLAMA_CPP -> MAX_CHUNK_CHARS
             }
             val segments = splitMarkdownSegments(content)
             val translated = buildString(content.length) {
                 for (segment in segments) {
                     when (segment) {
-                        is MarkdownSegment.Verbatim -> append(segment.text)
+                        is MarkdownSegment.Verbatim -> {
+                            val translatedCode = translateCodeBlockComments(
+                                block = segment.text,
+                                baseUrl = baseUrl,
+                                backend = prefs.backend,
+                                model = model,
+                                targetLang = targetLang
+                            )
+                            append(translatedCode)
+                            onPartialResult?.invoke(this.toString())
+                        }
                         is MarkdownSegment.Prose -> {
                             val chunks = chunkProse(segment.text, chunkLimit)
                             chunks.forEachIndexed { idx, chunk ->
@@ -151,14 +182,15 @@ class LocalTranslationService(
                                 if (!hasTranslatableText(chunk)) {
                                     append(chunk)
                                 } else {
+                                    val (masked, urls) = maskUrls(chunk)
                                     val out = requestTranslation(
                                         baseUrl = baseUrl,
                                         backend = prefs.backend,
                                         model = model,
-                                        text = chunk,
+                                        text = masked,
                                         targetLang = targetLang
                                     )
-                                    append(out)
+                                    append(unmaskUrls(out, urls))
                                     onPartialResult?.invoke(this.toString())
                                 }
                             }
@@ -173,6 +205,7 @@ class LocalTranslationService(
                 }
                 cache[cacheKey] = translated
             }
+            diskCache.write(diskKey, translated)
             Result.success(translated)
         } catch (e: CancellationException) {
             throw e
@@ -197,6 +230,10 @@ class LocalTranslationService(
         return when (backend) {
             TranslationBackend.ON_DEVICE -> {
                 onDeviceEngine.generateTranslation(prompt, maxTokens).ifBlank { text }
+            }
+
+            TranslationBackend.GOOGLE_TRANSLATE -> {
+                requestGoogleTranslate(text, targetLang).ifBlank { text }
             }
 
             TranslationBackend.OLLAMA -> {
@@ -244,6 +281,97 @@ class LocalTranslationService(
                 parsed.choices.firstOrNull()?.text?.trim()?.ifBlank { text } ?: text
             }
         }
+    }
+
+    /**
+     * Translates line comments (`//`, `#` excluding shebang `#!`, `--`) inside a fenced code block
+     * while leaving all executable code syntax untouched.
+     */
+    private suspend fun translateCodeBlockComments(
+        block: String,
+        baseUrl: String,
+        backend: TranslationBackend,
+        model: String,
+        targetLang: String
+    ): String {
+        val lines = block.split('\n')
+        if (lines.size <= 2) return block
+        val commentEntries = mutableListOf<Triple<Int, String, String>>()
+        for (i in 1 until lines.lastIndex) {
+            val line = lines[i]
+            val match = CODE_COMMENT_LINE_REGEX.matchEntire(line) ?: continue
+            val prefix = match.groupValues[1]
+            val commentBody = match.groupValues[2].trim()
+            if (prefix.trimStart().startsWith("#!")) continue
+            if (!hasTranslatableText(commentBody)) continue
+            commentEntries += Triple(i, prefix, commentBody)
+        }
+        if (commentEntries.isEmpty()) return block
+
+        val joined = commentEntries.joinToString("\n") { it.third }
+        val translatedJoined = runCatching {
+            requestTranslation(
+                baseUrl = baseUrl,
+                backend = backend,
+                model = model,
+                text = joined,
+                targetLang = targetLang
+            )
+        }.getOrNull() ?: return block
+        val translatedLines = translatedJoined.split('\n')
+        if (translatedLines.size != commentEntries.size) return block
+
+        val mutableLines = lines.toMutableList()
+        commentEntries.forEachIndexed { idx, (lineIdx, prefix, _) ->
+            val translatedBody = translatedLines[idx].trim()
+            if (translatedBody.isNotEmpty()) {
+                mutableLines[lineIdx] = "$prefix$translatedBody"
+            }
+        }
+        return mutableLines.joinToString("\n")
+    }
+
+    private suspend fun requestGoogleTranslate(text: String, targetLang: String): String {
+        val clients = listOf("gtx", "dict-chrome-ex")
+        var lastError: Exception? = null
+        for (client in clients) {
+            try {
+                val res = httpClient.post("https://translate.googleapis.com/translate_a/single") {
+                    parameter("client", client)
+                    parameter("sl", "auto")
+                    parameter("tl", targetLang)
+                    parameter("dt", "t")
+                    setBody(
+                        FormDataContent(
+                            Parameters.build {
+                                append("q", text)
+                            }
+                        )
+                    )
+                }
+                if (res.status.value == 429 || res.status.value >= 500) {
+                    lastError = GitHubApiException(res.status.value, "Google Translate HTTP ${res.status.value}")
+                    continue
+                }
+                if (!res.status.isSuccess()) {
+                    throw GitHubApiException(res.status.value, "Google Translate failed (${res.status.value})")
+                }
+                val root = json.parseToJsonElement(res.body<String>()).jsonArray
+                val sentences = root.firstOrNull()?.jsonArray ?: return text
+                val result = buildString {
+                    for (entry in sentences) {
+                        val segment = entry.jsonArray.firstOrNull()?.jsonPrimitive?.content ?: continue
+                        append(segment)
+                    }
+                }
+                if (result.isNotBlank()) return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("Google Translate request failed")
     }
 
     @Serializable
@@ -296,7 +424,28 @@ class LocalTranslationService(
         private const val MAX_CACHE_ENTRIES = 128
         internal const val MAX_CHUNK_CHARS = 1200
         internal const val ON_DEVICE_CHUNK_CHARS = 600
+        internal const val GOOGLE_CHUNK_CHARS = 3000
         private const val MAX_OUTPUT_TOKENS = 768
+        private val CODE_COMMENT_LINE_REGEX = Regex("""^(\s*(?://|#(?!#)|--)\s?)(.+)$""")
+        private val URL_REGEX = Regex("""https?://[^\s)\]>"']+""")
+
+        internal fun maskUrls(text: String): Pair<String, List<String>> {
+            val urls = mutableListOf<String>()
+            val masked = URL_REGEX.replace(text) { match ->
+                val idx = urls.size
+                urls += match.value
+                "__URL_${idx}__"
+            }
+            return masked to urls
+        }
+
+        internal fun unmaskUrls(text: String, urls: List<String>): String {
+            var out = text
+            urls.forEachIndexed { idx, url ->
+                out = out.replace("__URL_${idx}__", url)
+            }
+            return out
+        }
         internal val PLAMO_STOP_TOKENS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
 
         internal fun createDefaultTranslationHttpClient(): HttpClient = createDefaultPlatformHttpClient {

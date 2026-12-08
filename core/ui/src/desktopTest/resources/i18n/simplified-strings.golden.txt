@@ -1101,6 +1101,7 @@ timelineUnrecognized	zqa1 zqb2
 translateAction	翻译
 translatedBadge	由 PLaMo 翻译
 translatingAction	翻译中...
+translationBackendGoogle	Google 翻译（快速・免下载）
 translationBackendLabel	推理后端
 translationBackendLlamaCpp	llama.cpp 服务器
 translationBackendOllama	Ollama 接口

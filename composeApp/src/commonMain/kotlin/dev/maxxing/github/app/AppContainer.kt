@@ -78,7 +78,9 @@ class AppContainer(
         sessionManager = sessionManager,
         diskCache = createDefaultPersistentCacheStore()
     ),
-    val translationService: LocalTranslationService = LocalTranslationService(),
+    val translationService: LocalTranslationService = LocalTranslationService(
+        diskCache = createDefaultPersistentCacheStore()
+    ),
     val notificationMonitor: NotificationMonitor = NotificationMonitor(sessionManager, repository) {
         !PlatformNotifier.areOsNotificationsBlocked()
     },

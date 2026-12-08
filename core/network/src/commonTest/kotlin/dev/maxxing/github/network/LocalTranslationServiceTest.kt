@@ -6,6 +6,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
@@ -154,5 +155,34 @@ class LocalTranslationServiceTest {
             "こんにちは世界",
             OnDevicePlamoEngine.cleanPlamo3Output("  こんにちは世界<|plamo:tag|>extra")
         )
+    }
+
+    @Test
+    fun googleTranslatePreservesUrlsAndTranslatesCodeComments() = runTest {
+        val engine = MockEngine { request ->
+            val q = (request.body as? FormDataContent)?.formData?.get("q").orEmpty()
+            val translated = if (q.contains("Initialize app")) {
+                "アプリを初期化"
+            } else {
+                "ドキュメントは __URL_0__ を参照"
+            }
+            respond(
+                content = """[[[${Json.encodeToString(translated)},"orig",null,null,10]]]""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = LocalTranslationService(createClient(engine))
+        val prefs = TranslationPreferences(
+            enabled = true,
+            backend = TranslationBackend.GOOGLE_TRANSLATE,
+            targetLanguage = "ja"
+        )
+        val input = "See docs at https://example.com/docs\n```kotlin\n// Initialize app\nval x = 1\n```"
+        val out = service.translateMarkdown(input, prefs).getOrThrow()
+
+        assertTrue(out.contains("https://example.com/docs"))
+        assertTrue(out.contains("// アプリを初期化"))
+        assertTrue(out.contains("val x = 1"))
     }
 }

@@ -1265,64 +1265,66 @@ private fun GeneralSettingsPage(
                     )
                 }
 
-                // One-tap on-device PLaMo-3 0.8B setup & status
-                when (onDeviceModelState) {
-                    is dev.maxxing.github.network.OnDeviceModelState.NotDownloaded,
-                    is dev.maxxing.github.network.OnDeviceModelState.Error -> {
-                        if (onDeviceModelState is dev.maxxing.github.network.OnDeviceModelState.Error) {
-                            Text(
-                                text = onDeviceModelState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                // Show one-tap on-device setup when On-device backend is selected
+                if (translationPrefs.backend == TranslationBackend.ON_DEVICE) {
+                    when (onDeviceModelState) {
+                        is dev.maxxing.github.network.OnDeviceModelState.NotDownloaded,
+                        is dev.maxxing.github.network.OnDeviceModelState.Error -> {
+                            if (onDeviceModelState is dev.maxxing.github.network.OnDeviceModelState.Error) {
+                                Text(
+                                    text = onDeviceModelState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onOneTapDownloadAndEnable,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(strings.translationOneTapSetup)
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = onOneTapDownloadAndEnable,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(strings.translationOneTapSetup)
-                        }
-                    }
 
-                    is dev.maxxing.github.network.OnDeviceModelState.Downloading -> {
-                        val downloadedMb = onDeviceModelState.downloadedBytes / (1024 * 1024)
-                        val totalBytes = onDeviceModelState.totalBytes
-                        val progressLabel = if (totalBytes != null && totalBytes > 0L) {
-                            val totalMb = totalBytes / (1024 * 1024)
-                            val pct = ((onDeviceModelState.downloadedBytes * 100) / totalBytes).coerceIn(0, 100)
-                            "${downloadedMb} / ${totalMb} MB ($pct%)"
-                        } else {
-                            "${downloadedMb} MB"
-                        }
-                        Text(
-                            text = strings.translationDownloadingProgress(progressLabel),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        MaxxingWavyProgress()
-                    }
-
-                    is dev.maxxing.github.network.OnDeviceModelState.Ready -> {
-                        val sizeMb = onDeviceModelState.sizeBytes / (1024 * 1024)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        is dev.maxxing.github.network.OnDeviceModelState.Downloading -> {
+                            val downloadedMb = onDeviceModelState.downloadedBytes / (1024 * 1024)
+                            val totalBytes = onDeviceModelState.totalBytes
+                            val progressLabel = if (totalBytes != null && totalBytes > 0L) {
+                                val totalMb = totalBytes / (1024 * 1024)
+                                val pct = ((onDeviceModelState.downloadedBytes * 100) / totalBytes).coerceIn(0, 100)
+                                "${downloadedMb} / ${totalMb} MB ($pct%)"
+                            } else {
+                                "${downloadedMb} MB"
+                            }
                             Text(
-                                text = strings.translationModelReady("${sizeMb} MB"),
+                                text = strings.translationDownloadingProgress(progressLabel),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            TextButton(onClick = onDeleteOnDeviceModel) {
-                                Text(strings.translationDeleteModel, color = MaterialTheme.colorScheme.error)
+                            MaxxingWavyProgress()
+                        }
+
+                        is dev.maxxing.github.network.OnDeviceModelState.Ready -> {
+                            val sizeMb = onDeviceModelState.sizeBytes / (1024 * 1024)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = strings.translationModelReady("${sizeMb} MB"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onDeleteOnDeviceModel) {
+                                    Text(strings.translationDeleteModel, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
                 }
 
-                if (translationPrefs.enabled || onDeviceModelState is dev.maxxing.github.network.OnDeviceModelState.Ready) {
+                run {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1357,6 +1359,7 @@ private fun GeneralSettingsPage(
                             labelProvider = { backend ->
                                 when (backend) {
                                     TranslationBackend.ON_DEVICE -> strings.translationBackendOnDevice
+                                    TranslationBackend.GOOGLE_TRANSLATE -> strings.translationBackendGoogle
                                     TranslationBackend.OLLAMA -> strings.translationBackendOllama
                                     TranslationBackend.LLAMA_CPP -> strings.translationBackendLlamaCpp
                                 }
@@ -1388,7 +1391,9 @@ private fun GeneralSettingsPage(
                         )
                     }
 
-                    if (translationPrefs.backend != TranslationBackend.ON_DEVICE) {
+                    if (translationPrefs.backend != TranslationBackend.ON_DEVICE &&
+                        translationPrefs.backend != TranslationBackend.GOOGLE_TRANSLATE
+                    ) {
                         OutlinedTextField(
                             value = translationUrlField,
                             onValueChange = { translationUrlField = it },

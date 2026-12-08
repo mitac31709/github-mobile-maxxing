@@ -1101,6 +1101,7 @@ timelineUnrecognized	zqa1 zqb2
 translateAction	Translate
 translatedBadge	Translated with PLaMo
 translatingAction	Translating...
+translationBackendGoogle	Google Translate (Fast)
 translationBackendLabel	Inference backend
 translationBackendLlamaCpp	llama.cpp server
 translationBackendOllama	Ollama API
