@@ -74,7 +74,14 @@ internal fun rememberContentTranslationState(
             } else {
                 isTranslating = true
                 scope.launch {
-                    container.translationService.translateMarkdown(sourceText, prefs)
+                    container.translationService.translateMarkdown(
+                        content = sourceText,
+                        prefs = prefs,
+                        onPartialResult = { partial ->
+                            translated = partial
+                            showTranslated = true
+                        }
+                    )
                         .onSuccess { result ->
                             translated = result
                             showTranslated = true

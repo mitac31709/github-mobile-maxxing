@@ -1,7 +1,9 @@
 package dev.maxxing.github.network
 
+import com.llamatik.core.platform.GenStream
 import com.llamatik.core.platform.LlamaBridge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -136,9 +138,54 @@ class OnDevicePlamoEngine(
                 )
             }
 
-            val raw = LlamaBridge.generate(prompt)
+            val raw = generateWithStopDetection(prompt)
             cleanPlamo3Output(raw)
         }
+    }
+
+    /**
+     * Streams tokens from [LlamaBridge.generateStream] and cancels native generation immediately
+     * when a PLaMo-3 stop marker (`<|plamo:`) appears, avoiding generating up to `maxTokens`.
+     */
+    private suspend fun generateWithStopDetection(prompt: String): String {
+        val output = StringBuilder()
+        val done = CompletableDeferred<Unit>()
+        var stoppedEarly = false
+        var streamError: String? = null
+
+        LlamaBridge.generateStream(
+            prompt,
+            object : GenStream {
+                override fun onDelta(text: String) {
+                    if (stoppedEarly) return
+                    output.append(text)
+                    val current = output.toString()
+                    if (STOP_MARKERS.any { current.contains(it) }) {
+                        stoppedEarly = true
+                        runCatching { LlamaBridge.nativeCancelGenerate() }
+                        done.complete(Unit)
+                    }
+                }
+
+                override fun onComplete() {
+                    done.complete(Unit)
+                }
+
+                override fun onError(message: String) {
+                    if (!stoppedEarly) {
+                        streamError = message
+                    }
+                    done.complete(Unit)
+                }
+            }
+        )
+
+        done.await()
+        val err = streamError
+        if (err != null && output.isEmpty()) {
+            throw IllegalStateException("On-device translation failed: $err")
+        }
+        return output.toString()
     }
 
     companion object {
@@ -147,14 +194,14 @@ class OnDevicePlamoEngine(
             "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf"
         const val DEFAULT_MODEL_SIZE_BYTES = 573_126_848L
         private const val MIN_VALID_MODEL_BYTES = 100_000_000L
-        private const val CONTEXT_LENGTH = 4096
+        private const val CONTEXT_LENGTH = 2048
         private const val DEFAULT_THREADS = 4
         private const val DEFAULT_BATCH_SIZE = 512
+        private val STOP_MARKERS = listOf("<|plamo:tag|>", "<|plamo:bos|>", "<|plamo:eos|>", "<|plamo:")
 
         internal fun cleanPlamo3Output(raw: String): String {
-            val cutMarkers = listOf("<|plamo:tag|>", "<|plamo:bos|>", "<|plamo:eos|>")
             var result = raw
-            for (marker in cutMarkers) {
+            for (marker in STOP_MARKERS) {
                 val idx = result.indexOf(marker)
                 if (idx >= 0) {
                     result = result.substring(0, idx)

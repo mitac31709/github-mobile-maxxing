@@ -111,7 +111,8 @@ class LocalTranslationService(
      */
     suspend fun translateMarkdown(
         content: String,
-        prefs: TranslationPreferences
+        prefs: TranslationPreferences,
+        onPartialResult: ((String) -> Unit)? = null
     ): Result<String> {
         if (content.isBlank()) return Result.success(content)
         val baseUrl = if (prefs.backend == TranslationBackend.ON_DEVICE) {
@@ -133,13 +134,18 @@ class LocalTranslationService(
         }
 
         return try {
+            val chunkLimit = if (prefs.backend == TranslationBackend.ON_DEVICE) {
+                ON_DEVICE_CHUNK_CHARS
+            } else {
+                MAX_CHUNK_CHARS
+            }
             val segments = splitMarkdownSegments(content)
             val translated = buildString(content.length) {
                 for (segment in segments) {
                     when (segment) {
                         is MarkdownSegment.Verbatim -> append(segment.text)
                         is MarkdownSegment.Prose -> {
-                            val chunks = chunkProse(segment.text, MAX_CHUNK_CHARS)
+                            val chunks = chunkProse(segment.text, chunkLimit)
                             chunks.forEachIndexed { idx, chunk ->
                                 if (idx > 0) append("\n\n")
                                 if (!hasTranslatableText(chunk)) {
@@ -153,6 +159,7 @@ class LocalTranslationService(
                                         targetLang = targetLang
                                     )
                                     append(out)
+                                    onPartialResult?.invoke(this.toString())
                                 }
                             }
                         }
@@ -288,7 +295,8 @@ class LocalTranslationService(
     companion object {
         private const val MAX_CACHE_ENTRIES = 128
         internal const val MAX_CHUNK_CHARS = 1200
-        private const val MAX_OUTPUT_TOKENS = 2048
+        internal const val ON_DEVICE_CHUNK_CHARS = 600
+        private const val MAX_OUTPUT_TOKENS = 768
         internal val PLAMO_STOP_TOKENS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
 
         internal fun createDefaultTranslationHttpClient(): HttpClient = createDefaultPlatformHttpClient {
