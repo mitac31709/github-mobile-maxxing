@@ -17,6 +17,7 @@ import dev.maxxing.github.model.NotificationThread
 import dev.maxxing.github.model.ProviderType
 import dev.maxxing.github.model.ViewerProfile
 import dev.maxxing.github.network.GitHubRepository
+import dev.maxxing.github.network.LocalTranslationService
 import dev.maxxing.github.network.NotificationCheckResult
 import dev.maxxing.github.network.NotificationMonitor
 import dev.maxxing.github.network.createDefaultPersistentCacheStore
@@ -77,6 +78,7 @@ class AppContainer(
         sessionManager = sessionManager,
         diskCache = createDefaultPersistentCacheStore()
     ),
+    val translationService: LocalTranslationService = LocalTranslationService(),
     val notificationMonitor: NotificationMonitor = NotificationMonitor(sessionManager, repository) {
         !PlatformNotifier.areOsNotificationsBlocked()
     },

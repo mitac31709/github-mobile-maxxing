@@ -52,6 +52,28 @@ data class UpdatePreferences(
 }
 
 @Serializable
+enum class TranslationBackend {
+    OLLAMA,
+    LLAMA_CPP
+}
+
+@Serializable
+data class TranslationPreferences(
+    val enabled: Boolean = false,
+    val backend: TranslationBackend = TranslationBackend.OLLAMA,
+    val baseUrl: String = DEFAULT_BASE_URL,
+    val modelName: String = DEFAULT_MODEL_NAME,
+    val targetLanguage: String = DEFAULT_TARGET_LANGUAGE
+) {
+    companion object {
+        const val DEFAULT_BASE_URL = "http://127.0.0.1:11434"
+        const val DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8080"
+        const val DEFAULT_MODEL_NAME = "plamo-2-translate"
+        const val DEFAULT_TARGET_LANGUAGE = "Japanese"
+    }
+}
+
+@Serializable
 data class AccountIndex(
     val accountIds: List<String> = emptyList(),
     val activeAccountId: String? = null
@@ -91,6 +113,8 @@ interface TokenStore {
     suspend fun loadNotificationPreferences(): NotificationPreferences
     suspend fun saveUpdatePreferences(prefs: UpdatePreferences) {}
     suspend fun loadUpdatePreferences(): UpdatePreferences = UpdatePreferences()
+    suspend fun saveTranslationPreferences(prefs: TranslationPreferences) {}
+    suspend fun loadTranslationPreferences(): TranslationPreferences = TranslationPreferences()
     suspend fun saveSeenNotificationMarkers(markers: Map<String, String>)
     suspend fun loadSeenNotificationMarkers(): Map<String, String>
     suspend fun saveSeenNotificationMarkersForAccount(accountId: String, markers: Map<String, String>) {

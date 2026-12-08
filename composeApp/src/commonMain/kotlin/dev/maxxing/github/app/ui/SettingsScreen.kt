@@ -103,6 +103,8 @@ import dev.maxxing.github.app.update.isNightlyBuildVersion
 import dev.maxxing.github.auth.GitHubLinkHandlingState
 import dev.maxxing.github.auth.NotificationPreferences
 import dev.maxxing.github.auth.ThemePreferences
+import dev.maxxing.github.auth.TranslationBackend
+import dev.maxxing.github.auth.TranslationPreferences
 import dev.maxxing.github.auth.UpdatePreferences
 import dev.maxxing.github.auth.inspectGitHubLinkHandling
 import dev.maxxing.github.auth.openOfficialGitHubAppLinkSettings
@@ -179,6 +181,7 @@ fun SettingsScreen(
     val themePrefs by container.sessionManager.themePreferences.collectAsState()
     val notifPrefs by container.sessionManager.notificationPreferences.collectAsState()
     val updatePrefs by container.sessionManager.updatePreferences.collectAsState()
+    val translationPrefs by container.sessionManager.translationPreferences.collectAsState()
     val updateCheckState by container.updateCheckState.collectAsState()
     val savedClientId by container.sessionManager.clientId.collectAsState()
 
@@ -277,6 +280,7 @@ fun SettingsScreen(
 
                 SettingsSection.GENERAL -> GeneralSettingsPage(
                     language = themePrefs.language,
+                    translationPrefs = translationPrefs,
                     linkHandlingState = linkHandlingState,
                     clientIdField = clientIdField,
                     onBack = { onSelectSection(null) },
@@ -286,6 +290,15 @@ fun SettingsScreen(
                                 themePrefs.copy(language = lang)
                             )
                         }
+                    },
+                    onUpdateTranslationPrefs = { updated ->
+                        scope.launch {
+                            container.sessionManager.updateTranslationPreferences(updated)
+                            container.translationService.clearCache()
+                        }
+                    },
+                    onTestTranslationConnection = { candidate ->
+                        container.translationService.checkConnection(candidate)
                     },
                     onClientIdFieldChange = { clientIdField = it },
                     onSaveClientId = {
@@ -1110,15 +1123,22 @@ private fun NotificationsSettingsPage(
 @Composable
 private fun GeneralSettingsPage(
     language: AppLanguage,
+    translationPrefs: TranslationPreferences,
     linkHandlingState: GitHubLinkHandlingState,
     clientIdField: String,
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onUpdateTranslationPrefs: (TranslationPreferences) -> Unit,
+    onTestTranslationConnection: suspend (TranslationPreferences) -> dev.maxxing.github.network.LocalTranslationService.ConnectionCheckResult,
     onClientIdFieldChange: (String) -> Unit,
     onSaveClientId: () -> Unit,
     onMessage: (String) -> Unit
 ) {
     val strings = appStrings()
+    val scope = rememberCoroutineScope()
+    var translationUrlField by remember(translationPrefs.baseUrl) { mutableStateOf(translationPrefs.baseUrl) }
+    var translationModelField by remember(translationPrefs.modelName) { mutableStateOf(translationPrefs.modelName) }
+    var testingConnection by remember { mutableStateOf(false) }
 
     SettingsSubPageScaffold(
         title = strings.settingsCategoryGeneral,
@@ -1157,6 +1177,176 @@ private fun GeneralSettingsPage(
                         onSelect = onSelectLanguage,
                         labelProvider = { strings.languageOptionLabel(it) }
                     )
+                }
+            }
+        }
+
+        // Local Translation (PLaMo-Translate) card
+        ElevatedCard(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.Languages, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text(strings.translationSectionTitle, style = MaterialTheme.typography.titleMedium)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.translationEnableTitle, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            strings.translationEnableDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = translationPrefs.enabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateTranslationPrefs(
+                                translationPrefs.copy(
+                                    enabled = enabled,
+                                    baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
+                                    modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                                )
+                            )
+                        }
+                    )
+                }
+
+                if (translationPrefs.enabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            strings.translationBackendLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MaxxingDropdownSelector(
+                            options = TranslationBackend.entries,
+                            selected = translationPrefs.backend,
+                            onSelect = { nextBackend ->
+                                val nextUrl = when {
+                                    nextBackend == TranslationBackend.LLAMA_CPP &&
+                                        translationUrlField.trim() == TranslationPreferences.DEFAULT_BASE_URL ->
+                                        TranslationPreferences.DEFAULT_LLAMA_CPP_BASE_URL
+                                    nextBackend == TranslationBackend.OLLAMA &&
+                                        translationUrlField.trim() == TranslationPreferences.DEFAULT_LLAMA_CPP_BASE_URL ->
+                                        TranslationPreferences.DEFAULT_BASE_URL
+                                    else -> translationUrlField.trim()
+                                }
+                                translationUrlField = nextUrl
+                                onUpdateTranslationPrefs(
+                                    translationPrefs.copy(
+                                        backend = nextBackend,
+                                        baseUrl = nextUrl
+                                    )
+                                )
+                            },
+                            labelProvider = { backend ->
+                                when (backend) {
+                                    TranslationBackend.OLLAMA -> strings.translationBackendOllama
+                                    TranslationBackend.LLAMA_CPP -> strings.translationBackendLlamaCpp
+                                }
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            strings.translationTargetLangLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MaxxingDropdownSelector(
+                            options = listOf("Japanese", "English"),
+                            selected = if (translationPrefs.targetLanguage.equals("English", ignoreCase = true)) "English" else "Japanese",
+                            onSelect = { nextLang ->
+                                onUpdateTranslationPrefs(translationPrefs.copy(targetLanguage = nextLang))
+                            },
+                            labelProvider = { code ->
+                                if (code == "English") strings.translationTargetLangEn else strings.translationTargetLangJa
+                            }
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = translationUrlField,
+                        onValueChange = { translationUrlField = it },
+                        label = { Text(strings.translationServerUrlLabel) },
+                        placeholder = { Text(strings.translationServerUrlPlaceholder) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = translationModelField,
+                        onValueChange = { translationModelField = it },
+                        label = { Text(strings.translationModelNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                onUpdateTranslationPrefs(
+                                    translationPrefs.copy(
+                                        baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
+                                        modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                                    )
+                                )
+                                onMessage(strings.translationSavedMessage)
+                            }
+                        ) {
+                            Text(strings.translationSaveSettings)
+                        }
+                        OutlinedButton(
+                            enabled = !testingConnection,
+                            onClick = {
+                                val candidate = translationPrefs.copy(
+                                    baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
+                                    modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                                )
+                                testingConnection = true
+                                scope.launch {
+                                    val result = onTestTranslationConnection(candidate)
+                                    testingConnection = false
+                                    onMessage(
+                                        if (result.reachable) {
+                                            strings.translationConnectionSuccess(result.detail)
+                                        } else {
+                                            strings.translationConnectionFailed(result.detail)
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(
+                                if (testingConnection) strings.translationTestingConnection
+                                else strings.translationTestConnection
+                            )
+                        }
+                    }
                 }
             }
         }

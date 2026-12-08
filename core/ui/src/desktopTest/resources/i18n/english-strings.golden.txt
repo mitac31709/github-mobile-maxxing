@@ -1042,6 +1042,7 @@ severityMedium	MEDIUM
 share	Share
 shareEllipsis	Share...
 shareRepository	Share repository
+showOriginalAction	Show original
 signInClientIdDefaultSupporting	Defaults to zqa1. Enable Device Flow if overriding.
 signInClientIdLabel	GitHub OAuth App Client ID
 signInCodeCopiedManual	Code zqa1 copied. Open zqb2 in your browser.
@@ -1097,6 +1098,28 @@ timelineMergedInto	zqa1 merged into zqb2
 timelineMergedIntoBase	zqa1 merged into base
 timelineReopened	zqa1 reopened this
 timelineUnrecognized	zqa1 zqb2
+translateAction	Translate
+translatedBadge	Translated with PLaMo
+translatingAction	Translating...
+translationBackendLabel	Inference backend
+translationBackendLlamaCpp	llama.cpp server
+translationBackendOllama	Ollama API
+translationConnectionFailed	Connection failed: zqa1
+translationConnectionSuccess	Connected: zqa1
+translationEnableDesc	Translate READMEs, descriptions, issues, comments, and releases using a local PLaMo-2-Translate model.
+translationEnableTitle	Enable local translation
+translationFailed	Failed to translate content
+translationModelNameLabel	Model name
+translationSaveSettings	Save translation settings
+translationSavedMessage	Translation settings saved.
+translationSectionTitle	Local Translation (PLaMo-Translate)
+translationServerUrlLabel	Server URL
+translationServerUrlPlaceholder	e.g. http://127.0.0.1:11434
+translationTargetLangEn	English
+translationTargetLangJa	Japanese
+translationTargetLangLabel	Target language
+translationTestConnection	Test connection
+translationTestingConnection	Testing...
 trendingAll	Trending All
 tryAgain	Try again
 unfollowedUser	Unfollowed @zqa1
