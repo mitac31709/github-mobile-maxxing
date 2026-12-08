@@ -1160,22 +1160,61 @@ class GitHubGraphQlService(
     }
 
     suspend fun fetchStarredRepositories(): List<RepoSummary> {
-        val data = execute(
+        val repos = mutableListOf<RepoSummary>()
+        val seenKeys = mutableSetOf<String>()
+        val seenCursors = mutableSetOf<String>()
+
+        fun collectStarred(starredObj: JsonObject?): String? {
+            starredObj?.arr("nodes").orEmpty().forEach { el ->
+                val repo = (el as? JsonObject)?.let { parseRepoSummary(it, defaultViewerHasStarred = true) }
+                    ?: return@forEach
+                val dedupeKey = repo.fullName.lowercase().ifBlank { repo.id }
+                if (seenKeys.add(dedupeKey)) {
+                    repos += repo
+                }
+            }
+            val pageInfo = starredObj?.obj("pageInfo")
+            val hasNext = pageInfo?.bool("hasNextPage") == true
+            val endCursor = pageInfo?.str("endCursor")
+            return if (hasNext && !endCursor.isNullOrBlank()) endCursor else null
+        }
+
+        val firstData = execute(
             """
             query {
               viewer {
-                starredRepositories(first: 40, orderBy: { field: STARRED_AT, direction: DESC }) {
+                starredRepositories(first: $STARRED_REPOS_PAGE_SIZE, orderBy: { field: STARRED_AT, direction: DESC }) {
+                  pageInfo { hasNextPage endCursor }
                   nodes { $REPO_LIST_CORE_FIELDS }
                 }
               }
             }
             """.trimIndent()
         )
-        val nodes = data.obj("viewer")?.obj("starredRepositories")?.arr("nodes")
-            ?: return emptyList()
-        return nodes.mapNotNull { el ->
-            (el as? JsonObject)?.let { parseRepoSummary(it, defaultViewerHasStarred = true) }
+        var nextCursor = collectStarred(firstData.obj("viewer")?.obj("starredRepositories"))
+        var pagesFetched = 1
+        val nextPageQuery = """
+            query(${"$"}after: String!) {
+              viewer {
+                starredRepositories(first: $STARRED_REPOS_PAGE_SIZE, after: ${"$"}after, orderBy: { field: STARRED_AT, direction: DESC }) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { $REPO_LIST_CORE_FIELDS }
+                }
+              }
+            }
+        """.trimIndent()
+        while (nextCursor != null && pagesFetched < MAX_STARRED_REPOS_PAGES) {
+            if (!seenCursors.add(nextCursor)) break
+            val pageData = executeJson(
+                query = nextPageQuery,
+                variables = buildJsonObject {
+                    put("after", nextCursor)
+                }
+            )
+            nextCursor = collectStarred(pageData.obj("viewer")?.obj("starredRepositories"))
+            pagesFetched++
         }
+        return repos
     }
 
     suspend fun searchRepositories(query: String): List<RepoSummary> {
@@ -1747,6 +1786,8 @@ class GitHubGraphQlService(
 
     companion object {
         private const val MAX_REVIEW_FILES_PAGES = 30
+        internal const val STARRED_REPOS_PAGE_SIZE = 100
+        internal const val MAX_STARRED_REPOS_PAGES = 30
         private val TRIAGE_OR_HIGHER_PERMS = setOf("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")
         private val WRITE_OR_HIGHER_PERMS = setOf("ADMIN", "MAINTAIN", "WRITE")
         private val VALID_REACTION_CONTENTS = setOf(

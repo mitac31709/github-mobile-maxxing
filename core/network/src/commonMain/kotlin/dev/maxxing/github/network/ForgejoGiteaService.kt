@@ -570,15 +570,30 @@ class ForgejoGiteaService(
 
     suspend fun fetchStarredRepositories(apiBaseUrl: String, limit: Int = 50): List<RepoSummary> {
         val base = cleanApiBase(apiBaseUrl)
-        val res = httpClient.get("$base/user/starred") {
-            parameter("limit", limit)
+        val repos = mutableListOf<RepoSummary>()
+        val seenKeys = mutableSetOf<String>()
+        var page = 1
+        while (page <= MAX_STARRED_REPOS_PAGES) {
+            val res = httpClient.get("$base/user/starred") {
+                parameter("limit", limit)
+                parameter("page", page)
+            }
+            if (!res.status.isSuccess()) {
+                throw GitHubApiException(res.status.value, "Failed to load starred repositories (${res.status.value})")
+            }
+            val batch = res.decodeOrDefault<List<ForgejoRepoDto>> { emptyList() }.map {
+                it.toRepoSummary(viewerHasStarred = true)
+            }
+            batch.forEach { repo ->
+                val dedupeKey = repo.fullName.lowercase().ifBlank { repo.id }
+                if (seenKeys.add(dedupeKey)) {
+                    repos += repo
+                }
+            }
+            if (batch.size < limit) break
+            page++
         }
-        if (!res.status.isSuccess()) {
-            throw GitHubApiException(res.status.value, "Failed to load starred repositories (${res.status.value})")
-        }
-        return res.decodeOrDefault<List<ForgejoRepoDto>> { emptyList() }.map {
-            it.toRepoSummary(viewerHasStarred = true)
-        }
+        return repos
     }
 
     suspend fun searchRepositories(apiBaseUrl: String, query: String, limit: Int = 30): List<RepoSummary> {
@@ -1243,12 +1258,33 @@ class ForgejoGiteaService(
         return res.decodeOrDefault<List<ForgejoRepoDto>> { emptyList() }.map { it.toRepoSummary() }
     }
 
-    suspend fun fetchUserStarredRepositories(apiBaseUrl: String, login: String): List<RepoSummary> {
-        val res = httpClient.get("${cleanApiBase(apiBaseUrl)}/users/${login.trim().encodeURLPathPart()}/starred") {
-            parameter("limit", 50)
+    suspend fun fetchUserStarredRepositories(apiBaseUrl: String, login: String, limit: Int = 50): List<RepoSummary> {
+        val base = cleanApiBase(apiBaseUrl)
+        val encodedLogin = login.trim().encodeURLPathPart()
+        val repos = mutableListOf<RepoSummary>()
+        val seenKeys = mutableSetOf<String>()
+        var page = 1
+        while (page <= MAX_STARRED_REPOS_PAGES) {
+            val res = httpClient.get("$base/users/$encodedLogin/starred") {
+                parameter("limit", limit)
+                parameter("page", page)
+            }
+            if (!res.status.isSuccess()) {
+                return if (page == 1) emptyList() else repos
+            }
+            val batch = res.decodeOrDefault<List<ForgejoRepoDto>> { emptyList() }.map {
+                it.toRepoSummary(viewerHasStarred = true)
+            }
+            batch.forEach { repo ->
+                val dedupeKey = repo.fullName.lowercase().ifBlank { repo.id }
+                if (seenKeys.add(dedupeKey)) {
+                    repos += repo
+                }
+            }
+            if (batch.size < limit) break
+            page++
         }
-        if (!res.status.isSuccess()) return emptyList()
-        return res.decodeOrDefault<List<ForgejoRepoDto>> { emptyList() }.map { it.toRepoSummary(viewerHasStarred = true) }
+        return repos
     }
 
     suspend fun fetchUserOrganizations(apiBaseUrl: String, login: String): List<OrganizationSummary> {

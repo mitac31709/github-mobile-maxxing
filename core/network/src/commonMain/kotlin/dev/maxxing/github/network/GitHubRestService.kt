@@ -809,6 +809,8 @@ internal const val PULL_FILES_PER_PAGE = 100
  * 3000 files per pull request, i.e. 30 pages of [PULL_FILES_PER_PAGE], so a real response never needs more.
  */
 internal const val MAX_PULL_FILES_PAGES = 30
+internal const val STARRED_REPOS_PER_PAGE = 100
+internal const val MAX_STARRED_REPOS_PAGES = 30
 private const val MAX_CONDITIONAL_CACHE_ENTRIES = 128
 
 class GitHubRestService(
@@ -1903,19 +1905,37 @@ class GitHubRestService(
         res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }.map { it.toRepoSummary() }
     }
 
-    suspend fun fetchStarredRepositoriesRest(perPage: Int = 40): List<RepoSummary> = conditionalGet(
-        cacheKey = "starred_repos:$perPage",
-        url = "$baseUrl/user/starred",
-        buildRequest = {
-            parameter("sort", "created")
-            parameter("direction", "desc")
-            parameter("per_page", perPage)
+    suspend fun fetchStarredRepositoriesRest(perPage: Int = STARRED_REPOS_PER_PAGE): List<RepoSummary> {
+        val repos = mutableListOf<RepoSummary>()
+        val seenKeys = mutableSetOf<String>()
+        val visitedUrls = mutableSetOf<String>()
+        var nextUrl: String? = "$baseUrl/user/starred"
+        var fetchedPages = 0
+        while (fetchedPages < MAX_STARRED_REPOS_PAGES) {
+            val currentUrl = nextUrl ?: break
+            if (!visitedUrls.add(currentUrl)) break
+            val res = httpClient.get(currentUrl) {
+                if (fetchedPages == 0) {
+                    parameter("sort", "created")
+                    parameter("direction", "desc")
+                    parameter("per_page", perPage)
+                }
+            }
+            if (!res.status.isSuccess()) {
+                throw GitHubApiException(res.status.value, "Failed to load starred repositories (${res.status.value})")
+            }
+            res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }
+                .map { it.toRepoSummary(viewerHasStarred = true) }
+                .forEach { repo ->
+                    val dedupeKey = repo.fullName.lowercase().ifBlank { repo.id }
+                    if (seenKeys.add(dedupeKey)) {
+                        repos += repo
+                    }
+                }
+            fetchedPages++
+            nextUrl = parseNextLinkUrl(res.headers.getAll(HttpHeaders.Link).orEmpty(), baseUrl)
         }
-    ) { res ->
-        if (!res.status.isSuccess()) {
-            throw GitHubApiException(res.status.value, "Failed to load starred repositories (${res.status.value})")
-        }
-        res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }.map { it.toRepoSummary(viewerHasStarred = true) }
+        return repos
     }
 
     suspend fun searchRepositoriesRest(query: String, perPage: Int = 30): List<RepoSummary> {
@@ -2036,15 +2056,36 @@ class GitHubRestService(
         return res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }.map { it.toRepoSummary() }
     }
 
-    suspend fun fetchUserStarredRepositories(login: String, perPage: Int = 30): List<RepoSummary> {
+    suspend fun fetchUserStarredRepositories(login: String, perPage: Int = STARRED_REPOS_PER_PAGE): List<RepoSummary> {
         val encodedLogin = login.trim().encodeURLPathPart()
-        val res = httpClient.get("$baseUrl/users/$encodedLogin/starred") {
-            parameter("per_page", perPage)
+        val repos = mutableListOf<RepoSummary>()
+        val seenKeys = mutableSetOf<String>()
+        val visitedUrls = mutableSetOf<String>()
+        var nextUrl: String? = "$baseUrl/users/$encodedLogin/starred"
+        var fetchedPages = 0
+        while (fetchedPages < MAX_STARRED_REPOS_PAGES) {
+            val currentUrl = nextUrl ?: break
+            if (!visitedUrls.add(currentUrl)) break
+            val res = httpClient.get(currentUrl) {
+                if (fetchedPages == 0) {
+                    parameter("per_page", perPage)
+                }
+            }
+            if (!res.status.isSuccess()) {
+                throw GitHubApiException(res.status.value, "Failed to load starred repos for @$login (${res.status.value})")
+            }
+            res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }
+                .map { it.toRepoSummary() }
+                .forEach { repo ->
+                    val dedupeKey = repo.fullName.lowercase().ifBlank { repo.id }
+                    if (seenKeys.add(dedupeKey)) {
+                        repos += repo
+                    }
+                }
+            fetchedPages++
+            nextUrl = parseNextLinkUrl(res.headers.getAll(HttpHeaders.Link).orEmpty(), baseUrl)
         }
-        if (!res.status.isSuccess()) {
-            throw GitHubApiException(res.status.value, "Failed to load starred repos for @$login (${res.status.value})")
-        }
-        return res.bodyOrDefaultOnEmpty<List<RestRepoDto>> { emptyList() }.map { it.toRepoSummary() }
+        return repos
     }
 
     suspend fun fetchUserOrganizations(login: String): List<OrganizationSummary> {
