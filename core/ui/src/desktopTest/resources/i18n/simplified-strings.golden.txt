@@ -1104,12 +1104,19 @@ translatingAction	翻译中...
 translationBackendLabel	推理后端
 translationBackendLlamaCpp	llama.cpp 服务器
 translationBackendOllama	Ollama 接口
+translationBackendOnDevice	端侧本地运行（PLaMo-3 0.8B）
 translationConnectionFailed	连接失败: zqa1
 translationConnectionSuccess	连接成功: zqa1
+translationDeleteModel	删除模型
+translationDownloadingProgress	正在下载模型... zqa1
 translationEnableDesc	使用本地 PLaMo-3-Translate 模型翻译 README、简介、Issue、评论和 Release。
 translationEnableTitle	启用本地翻译
 translationFailed	翻译失败
+translationModelDeleted	已删除本地翻译模型。
 translationModelNameLabel	模型名称
+translationModelReady	PLaMo-3 0.8B 已就绪（zqa1）
+translationModelReadyToast	PLaMo-3 0.8B 已下载并启用！
+translationOneTapSetup	下载并启用 PLaMo-3 0.8B（约 547 MB）
 translationSaveSettings	保存翻译设置
 translationSavedMessage	已保存翻译设置。
 translationSectionTitle	本地翻译（PLaMo-Translate）

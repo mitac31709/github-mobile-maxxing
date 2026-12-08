@@ -140,11 +140,19 @@ class LocalTranslationServiceTest {
         }
         val service = LocalTranslationService(createClient(engine))
 
-        val bad = service.checkConnection(TranslationPreferences(baseUrl = "ftp://example.com"))
+        val bad = service.checkConnection(TranslationPreferences(backend = TranslationBackend.OLLAMA, baseUrl = "ftp://example.com"))
         assertFalse(bad.reachable)
 
-        val ok = service.checkConnection(TranslationPreferences(baseUrl = "http://127.0.0.1:11434"))
+        val ok = service.checkConnection(TranslationPreferences(backend = TranslationBackend.OLLAMA, baseUrl = "http://127.0.0.1:11434"))
         assertTrue(ok.reachable)
         assertEquals(listOf("plamo-3-translate:latest"), ok.availableModels)
+    }
+
+    @Test
+    fun cleanPlamo3OutputTrimsStopTokens() {
+        assertEquals(
+            "こんにちは世界",
+            OnDevicePlamoEngine.cleanPlamo3Output("  こんにちは世界<|plamo:tag|>extra")
+        )
     }
 }

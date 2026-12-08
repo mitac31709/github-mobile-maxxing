@@ -30,7 +30,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * using a local PLaMo-3-Translate model (PFML3 format) hosted via Ollama or llama.cpp (`llama-server`).
  */
 class LocalTranslationService(
-    private val httpClient: HttpClient = createDefaultTranslationHttpClient()
+    private val httpClient: HttpClient = createDefaultTranslationHttpClient(),
+    val onDeviceEngine: OnDevicePlamoEngine = OnDevicePlamoEngine()
 ) {
     private val cacheMutex = Mutex()
     private val cache = LinkedHashMap<String, String>(MAX_CACHE_ENTRIES)
@@ -48,10 +49,19 @@ class LocalTranslationService(
     )
 
     suspend fun checkConnection(prefs: TranslationPreferences): ConnectionCheckResult {
+        if (prefs.backend == TranslationBackend.ON_DEVICE) {
+            return when (val st = onDeviceEngine.refreshState()) {
+                is OnDeviceModelState.Ready -> ConnectionCheckResult(true, "PLaMo-3 0.8B ready")
+                is OnDeviceModelState.Downloading -> ConnectionCheckResult(false, "Downloading model...")
+                is OnDeviceModelState.Error -> ConnectionCheckResult(false, st.message)
+                OnDeviceModelState.NotDownloaded -> ConnectionCheckResult(false, "Model not downloaded")
+            }
+        }
         val baseUrl = normalizeBaseUrl(prefs.baseUrl)
             ?: return ConnectionCheckResult(false, "Invalid server URL (must start with http:// or https://)")
         return try {
             when (prefs.backend) {
+                TranslationBackend.ON_DEVICE -> ConnectionCheckResult(true, "PLaMo-3 0.8B")
                 TranslationBackend.OLLAMA -> {
                     val res = httpClient.get("$baseUrl/api/tags")
                     if (!res.status.isSuccess()) {
@@ -104,9 +114,17 @@ class LocalTranslationService(
         prefs: TranslationPreferences
     ): Result<String> {
         if (content.isBlank()) return Result.success(content)
-        val baseUrl = normalizeBaseUrl(prefs.baseUrl)
-            ?: return Result.failure(IllegalArgumentException("Invalid translation server URL"))
-        val model = prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+        val baseUrl = if (prefs.backend == TranslationBackend.ON_DEVICE) {
+            "on-device"
+        } else {
+            normalizeBaseUrl(prefs.baseUrl)
+                ?: return Result.failure(IllegalArgumentException("Invalid translation server URL"))
+        }
+        val model = if (prefs.backend == TranslationBackend.ON_DEVICE) {
+            OnDevicePlamoEngine.DEFAULT_MODEL_FILE_NAME
+        } else {
+            prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+        }
         val targetLang = normalizeLanguageCode(prefs.targetLanguage)
         val cacheKey = "${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
 
@@ -170,6 +188,10 @@ class LocalTranslationService(
         val prompt = buildPlamo3Prompt(text, targetLang)
         val maxTokens = adaptiveMaxTokens(text)
         return when (backend) {
+            TranslationBackend.ON_DEVICE -> {
+                onDeviceEngine.generateTranslation(prompt, maxTokens).ifBlank { text }
+            }
+
             TranslationBackend.OLLAMA -> {
                 val res = httpClient.post("$baseUrl/api/generate") {
                     contentType(ContentType.Application.Json)

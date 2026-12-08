@@ -53,6 +53,7 @@ data class UpdatePreferences(
 
 @Serializable
 enum class TranslationBackend {
+    ON_DEVICE,
     OLLAMA,
     LLAMA_CPP
 }
@@ -60,7 +61,7 @@ enum class TranslationBackend {
 @Serializable
 data class TranslationPreferences(
     val enabled: Boolean = false,
-    val backend: TranslationBackend = TranslationBackend.OLLAMA,
+    val backend: TranslationBackend = TranslationBackend.ON_DEVICE,
     val baseUrl: String = DEFAULT_BASE_URL,
     val modelName: String = DEFAULT_MODEL_NAME,
     val targetLanguage: String = DEFAULT_TARGET_LANGUAGE

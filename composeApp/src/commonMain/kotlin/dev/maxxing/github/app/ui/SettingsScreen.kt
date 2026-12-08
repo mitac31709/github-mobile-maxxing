@@ -182,6 +182,7 @@ fun SettingsScreen(
     val notifPrefs by container.sessionManager.notificationPreferences.collectAsState()
     val updatePrefs by container.sessionManager.updatePreferences.collectAsState()
     val translationPrefs by container.sessionManager.translationPreferences.collectAsState()
+    val onDeviceModelState by container.translationService.onDeviceEngine.modelState.collectAsState()
     val updateCheckState by container.updateCheckState.collectAsState()
     val savedClientId by container.sessionManager.clientId.collectAsState()
 
@@ -281,6 +282,7 @@ fun SettingsScreen(
                 SettingsSection.GENERAL -> GeneralSettingsPage(
                     language = themePrefs.language,
                     translationPrefs = translationPrefs,
+                    onDeviceModelState = onDeviceModelState,
                     linkHandlingState = linkHandlingState,
                     clientIdField = clientIdField,
                     onBack = { onSelectSection(null) },
@@ -295,6 +297,36 @@ fun SettingsScreen(
                         scope.launch {
                             container.sessionManager.updateTranslationPreferences(updated)
                             container.translationService.clearCache()
+                        }
+                    },
+                    onOneTapDownloadAndEnable = {
+                        scope.launch {
+                            container.translationService.onDeviceEngine.downloadModel()
+                                .onSuccess {
+                                    container.sessionManager.updateTranslationPreferences(
+                                        container.sessionManager.translationPreferences.value.copy(
+                                            enabled = true,
+                                            backend = TranslationBackend.ON_DEVICE
+                                        )
+                                    )
+                                    container.translationService.clearCache()
+                                    onMessage(strings.translationModelReadyToast)
+                                }
+                                .onFailure { err ->
+                                    onMessage(strings.errorMessage(err, strings.translationFailed))
+                                }
+                        }
+                    },
+                    onDeleteOnDeviceModel = {
+                        scope.launch {
+                            container.translationService.onDeviceEngine.deleteModel()
+                            container.translationService.clearCache()
+                            if (container.sessionManager.translationPreferences.value.backend == TranslationBackend.ON_DEVICE) {
+                                container.sessionManager.updateTranslationPreferences(
+                                    container.sessionManager.translationPreferences.value.copy(enabled = false)
+                                )
+                            }
+                            onMessage(strings.translationModelDeleted)
                         }
                     },
                     onTestTranslationConnection = { candidate ->
@@ -1124,11 +1156,14 @@ private fun NotificationsSettingsPage(
 private fun GeneralSettingsPage(
     language: AppLanguage,
     translationPrefs: TranslationPreferences,
+    onDeviceModelState: dev.maxxing.github.network.OnDeviceModelState,
     linkHandlingState: GitHubLinkHandlingState,
     clientIdField: String,
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onUpdateTranslationPrefs: (TranslationPreferences) -> Unit,
+    onOneTapDownloadAndEnable: () -> Unit,
+    onDeleteOnDeviceModel: () -> Unit,
     onTestTranslationConnection: suspend (TranslationPreferences) -> dev.maxxing.github.network.LocalTranslationService.ConnectionCheckResult,
     onClientIdFieldChange: (String) -> Unit,
     onSaveClientId: () -> Unit,
@@ -1212,18 +1247,82 @@ private fun GeneralSettingsPage(
                     Switch(
                         checked = translationPrefs.enabled,
                         onCheckedChange = { enabled ->
-                            onUpdateTranslationPrefs(
-                                translationPrefs.copy(
-                                    enabled = enabled,
-                                    baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
-                                    modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                            if (enabled &&
+                                translationPrefs.backend == TranslationBackend.ON_DEVICE &&
+                                onDeviceModelState !is dev.maxxing.github.network.OnDeviceModelState.Ready
+                            ) {
+                                onOneTapDownloadAndEnable()
+                            } else {
+                                onUpdateTranslationPrefs(
+                                    translationPrefs.copy(
+                                        enabled = enabled,
+                                        baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
+                                        modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                                    )
                                 )
-                            )
+                            }
                         }
                     )
                 }
 
-                if (translationPrefs.enabled) {
+                // One-tap on-device PLaMo-3 0.8B setup & status
+                when (onDeviceModelState) {
+                    is dev.maxxing.github.network.OnDeviceModelState.NotDownloaded,
+                    is dev.maxxing.github.network.OnDeviceModelState.Error -> {
+                        if (onDeviceModelState is dev.maxxing.github.network.OnDeviceModelState.Error) {
+                            Text(
+                                text = onDeviceModelState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOneTapDownloadAndEnable,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(strings.translationOneTapSetup)
+                        }
+                    }
+
+                    is dev.maxxing.github.network.OnDeviceModelState.Downloading -> {
+                        val downloadedMb = onDeviceModelState.downloadedBytes / (1024 * 1024)
+                        val totalBytes = onDeviceModelState.totalBytes
+                        val progressLabel = if (totalBytes != null && totalBytes > 0L) {
+                            val totalMb = totalBytes / (1024 * 1024)
+                            val pct = ((onDeviceModelState.downloadedBytes * 100) / totalBytes).coerceIn(0, 100)
+                            "${downloadedMb} / ${totalMb} MB ($pct%)"
+                        } else {
+                            "${downloadedMb} MB"
+                        }
+                        Text(
+                            text = strings.translationDownloadingProgress(progressLabel),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        MaxxingWavyProgress()
+                    }
+
+                    is dev.maxxing.github.network.OnDeviceModelState.Ready -> {
+                        val sizeMb = onDeviceModelState.sizeBytes / (1024 * 1024)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.translationModelReady("${sizeMb} MB"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onDeleteOnDeviceModel) {
+                                Text(strings.translationDeleteModel, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+
+                if (translationPrefs.enabled || onDeviceModelState is dev.maxxing.github.network.OnDeviceModelState.Ready) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1257,6 +1356,7 @@ private fun GeneralSettingsPage(
                             },
                             labelProvider = { backend ->
                                 when (backend) {
+                                    TranslationBackend.ON_DEVICE -> strings.translationBackendOnDevice
                                     TranslationBackend.OLLAMA -> strings.translationBackendOllama
                                     TranslationBackend.LLAMA_CPP -> strings.translationBackendLlamaCpp
                                 }
@@ -1288,65 +1388,67 @@ private fun GeneralSettingsPage(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = translationUrlField,
-                        onValueChange = { translationUrlField = it },
-                        label = { Text(strings.translationServerUrlLabel) },
-                        placeholder = { Text(strings.translationServerUrlPlaceholder) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (translationPrefs.backend != TranslationBackend.ON_DEVICE) {
+                        OutlinedTextField(
+                            value = translationUrlField,
+                            onValueChange = { translationUrlField = it },
+                            label = { Text(strings.translationServerUrlLabel) },
+                            placeholder = { Text(strings.translationServerUrlPlaceholder) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                    OutlinedTextField(
-                        value = translationModelField,
-                        onValueChange = { translationModelField = it },
-                        label = { Text(strings.translationModelNameLabel) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        OutlinedTextField(
+                            value = translationModelField,
+                            onValueChange = { translationModelField = it },
+                            label = { Text(strings.translationModelNameLabel) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                onUpdateTranslationPrefs(
-                                    translationPrefs.copy(
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onUpdateTranslationPrefs(
+                                        translationPrefs.copy(
+                                            baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
+                                            modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
+                                        )
+                                    )
+                                    onMessage(strings.translationSavedMessage)
+                                }
+                            ) {
+                                Text(strings.translationSaveSettings)
+                            }
+                            OutlinedButton(
+                                enabled = !testingConnection,
+                                onClick = {
+                                    val candidate = translationPrefs.copy(
                                         baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
                                         modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
                                     )
-                                )
-                                onMessage(strings.translationSavedMessage)
-                            }
-                        ) {
-                            Text(strings.translationSaveSettings)
-                        }
-                        OutlinedButton(
-                            enabled = !testingConnection,
-                            onClick = {
-                                val candidate = translationPrefs.copy(
-                                    baseUrl = translationUrlField.trim().ifBlank { TranslationPreferences.DEFAULT_BASE_URL },
-                                    modelName = translationModelField.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
-                                )
-                                testingConnection = true
-                                scope.launch {
-                                    val result = onTestTranslationConnection(candidate)
-                                    testingConnection = false
-                                    onMessage(
-                                        if (result.reachable) {
-                                            strings.translationConnectionSuccess(result.detail)
-                                        } else {
-                                            strings.translationConnectionFailed(result.detail)
-                                        }
-                                    )
+                                    testingConnection = true
+                                    scope.launch {
+                                        val result = onTestTranslationConnection(candidate)
+                                        testingConnection = false
+                                        onMessage(
+                                            if (result.reachable) {
+                                                strings.translationConnectionSuccess(result.detail)
+                                            } else {
+                                                strings.translationConnectionFailed(result.detail)
+                                            }
+                                        )
+                                    }
                                 }
+                            ) {
+                                Text(
+                                    if (testingConnection) strings.translationTestingConnection
+                                    else strings.translationTestConnection
+                                )
                             }
-                        ) {
-                            Text(
-                                if (testingConnection) strings.translationTestingConnection
-                                else strings.translationTestConnection
-                            )
                         }
                     }
                 }
