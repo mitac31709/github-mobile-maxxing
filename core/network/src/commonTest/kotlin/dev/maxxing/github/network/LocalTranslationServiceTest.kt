@@ -74,7 +74,11 @@ class LocalTranslationServiceTest {
             assertEquals(false, body["stream"]?.jsonPrimitive?.booleanOrNull)
             val prompt = body["prompt"]?.jsonPrimitive?.content.orEmpty()
             capturedPrompts += prompt
-            val translated = if (prompt.contains("Hello world")) "こんにちは世界\n" else "終わり"
+            val translated = when {
+                prompt.contains("Hello world\nThe end") -> "こんにちは世界\n終わり"
+                prompt.contains("Hello world") -> "こんにちは世界"
+                else -> "終わり"
+            }
             respond(
                 content = """{"response":${Json.encodeToString(translated)}}""",
                 status = HttpStatusCode.OK,
@@ -93,16 +97,14 @@ class LocalTranslationServiceTest {
         val input = "Hello world\n```kotlin\nval x = 1\n```\nThe end"
 
         val first = service.translateMarkdown(input, prefs).getOrThrow()
-        assertTrue(first.contains("こんにちは世界"))
-        assertTrue(first.contains("```kotlin\nval x = 1\n```"))
-        assertTrue(first.contains("終わり"))
-        assertEquals(2, requestCount)
+        assertEquals("こんにちは世界\n```kotlin\nval x = 1\n```\n終わり", first)
+        assertEquals(1, requestCount)
         assertTrue(capturedPrompts.none { it.contains("val x = 1") })
 
         // Second call hits cache without extra HTTP requests
         val second = service.translateMarkdown(input, prefs).getOrThrow()
         assertEquals(first, second)
-        assertEquals(2, requestCount)
+        assertEquals(1, requestCount)
     }
 
     @Test
@@ -161,10 +163,12 @@ class LocalTranslationServiceTest {
     fun googleTranslatePreservesUrlsAndTranslatesCodeComments() = runTest {
         val engine = MockEngine { request ->
             val q = (request.body as? FormDataContent)?.formData?.get("q").orEmpty()
-            val translated = if (q.contains("Initialize app")) {
-                "アプリを初期化"
-            } else {
-                "ドキュメントは __URL_0__ を参照"
+            val translated = q.split('\n').joinToString("\n") { line ->
+                when {
+                    line.contains("Initialize app") -> "アプリを初期化"
+                    line.contains("See docs") -> "ドキュメントは XMD0X を参照"
+                    else -> line
+                }
             }
             respond(
                 content = """[[[${Json.encodeToString(translated)},"orig",null,null,10]]]""",
@@ -181,8 +185,115 @@ class LocalTranslationServiceTest {
         val input = "See docs at https://example.com/docs\n```kotlin\n// Initialize app\nval x = 1\n```"
         val out = service.translateMarkdown(input, prefs).getOrThrow()
 
-        assertTrue(out.contains("https://example.com/docs"))
-        assertTrue(out.contains("// アプリを初期化"))
-        assertTrue(out.contains("val x = 1"))
+        assertEquals(
+            "ドキュメントは https://example.com/docs を参照\n```kotlin\n// アプリを初期化\nval x = 1\n```",
+            out
+        )
+    }
+
+    @Test
+    fun preservesHeadingsListsTablesLinksBadgesHtmlAndEmphasis() = runTest {
+        val engine = MockEngine { request ->
+            val q = (request.body as? FormDataContent)?.formData?.get("q").orEmpty()
+            val translated = q.split('\n').joinToString("\n") { line ->
+                when (line) {
+                    "Features" -> "機能"
+                    "**Fast** and **simple** with XMD0X" -> "** 高速 ** で ** シンプル ** (XMD0X)"
+                    "Built with **Kotlin Multiplatform (KMP)** and **Compose**" ->
+                        "**Kotlin Multiplatform (KMP)**と**Compose**で構築"
+                    "Read [MIT License](XMD0X) and XMD1X" -> "[MITライセンス] (XMD0X) と XMD1X を読む"
+                    "Support dark mode" -> "ダークモードをサポート"
+                    "Nested item" -> "ネストされた項目"
+                    "Feature" -> "機能"
+                    "Status" -> "状態"
+                    "Translation" -> "翻訳"
+                    "Ready" -> "準備完了"
+                    "XMD0XClick hereXMD1X" -> "XMD0XここをクリックXMD1X"
+                    else -> line
+                }
+            }
+            respond(
+                content = """[[[${Json.encodeToString(translated)},"orig",null,null,10]]]""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = LocalTranslationService(createClient(engine))
+        val prefs = TranslationPreferences(
+            enabled = true,
+            backend = TranslationBackend.GOOGLE_TRANSLATE,
+            targetLanguage = "ja"
+        )
+        val input = """
+            ## Features
+
+            - **Fast** and **simple** with `Kotlin`
+            - [x] Support dark mode
+              - Nested item
+            - Built with **Kotlin Multiplatform (KMP)** and **Compose**
+            - Read [MIT License](LICENSE) and [`README.md`](docs/README.md)
+            - [![Build](https://img.shields.io/a.svg)](https://example.com)
+
+            > [!NOTE]
+            > Keep alert markers intact.
+
+            | Feature | Status |
+            | --- | :---: |
+            | Translation | Ready |
+
+            <details>
+            <summary>Click here</summary>
+            </details>
+        """.trimIndent()
+
+        val out = service.translateMarkdown(input, prefs).getOrThrow()
+
+        assertTrue(out.contains("## 機能"), "Heading prefix lost:\n$out")
+        assertTrue(out.contains("- **高速** で **シンプル** (`Kotlin`)"), "Bold or inline code broken:\n$out")
+        assertTrue(out.contains("- [x] ダークモードをサポート"), "Task list broken:\n$out")
+        assertTrue(out.contains("  - ネストされた項目"), "Nested indentation lost:\n$out")
+        assertTrue(
+            out.contains("- **Kotlin Multiplatform (KMP)** と**Compose**で構築"),
+            "CommonMark CJK bold flanking not fixed:\n$out"
+        )
+        assertTrue(
+            out.contains("- [MITライセンス](LICENSE) と [`README.md`](docs/README.md) を読む"),
+            "Links broken:\n$out"
+        )
+        assertTrue(
+            out.contains("- [![Build](https://img.shields.io/a.svg)](https://example.com)"),
+            "Badge broken:\n$out"
+        )
+        assertTrue(out.contains("> [!NOTE]"), "GitHub alert header broken:\n$out")
+        assertTrue(out.contains("| 機能 | 状態 |\n| --- | :---: |\n| 翻訳 | 準備完了 |"), "Table broken:\n$out")
+        assertTrue(out.contains("<details>\n<summary>ここをクリック</summary>\n</details>"), "HTML tags broken:\n$out")
+    }
+
+    @Test
+    fun binaryFallbackRecoversWhenBackendMergesLines() = runTest {
+        val engine = MockEngine { request ->
+            val q = (request.body as? FormDataContent)?.formData?.get("q").orEmpty()
+            // Simulate a translator that merges multi-line batches into a single line
+            val translated = if ('\n' in q) {
+                "merged-single-line"
+            } else {
+                "TR:$q"
+            }
+            respond(
+                content = """[[[${Json.encodeToString(translated)},"orig",null,null,10]]]""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = LocalTranslationService(createClient(engine))
+        val prefs = TranslationPreferences(
+            enabled = true,
+            backend = TranslationBackend.GOOGLE_TRANSLATE,
+            targetLanguage = "ja"
+        )
+        val input = "# Title\n\n- First\n- Second"
+        val out = service.translateMarkdown(input, prefs).getOrThrow()
+
+        assertEquals("# TR:Title\n\n- TR:First\n- TR:Second", out)
     }
 }

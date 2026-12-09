@@ -143,8 +143,8 @@ class LocalTranslationService(
                 prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
         }
         val targetLang = normalizeLanguageCode(prefs.targetLanguage)
-        val cacheKey = "${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
-        val diskKey = "tr_v1_${cacheKey.hashCode().toUInt().toString(16)}_${content.length}"
+        val cacheKey = "v2|${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
+        val diskKey = "tr_v2_${cacheKey.hashCode().toUInt().toString(16)}_${content.length}"
 
         cacheMutex.withLock {
             cache[cacheKey]?.let { return Result.success(it) }
@@ -160,44 +160,20 @@ class LocalTranslationService(
                 TranslationBackend.GOOGLE_TRANSLATE -> GOOGLE_CHUNK_CHARS
                 TranslationBackend.OLLAMA, TranslationBackend.LLAMA_CPP -> MAX_CHUNK_CHARS
             }
-            val segments = splitMarkdownSegments(content)
-            val translated = buildString(content.length) {
-                for (segment in segments) {
-                    when (segment) {
-                        is MarkdownSegment.Verbatim -> {
-                            val translatedCode = translateCodeBlockComments(
-                                block = segment.text,
-                                baseUrl = baseUrl,
-                                backend = prefs.backend,
-                                model = model,
-                                targetLang = targetLang
-                            )
-                            append(translatedCode)
-                            onPartialResult?.invoke(this.toString())
-                        }
-                        is MarkdownSegment.Prose -> {
-                            val chunks = chunkProse(segment.text, chunkLimit)
-                            chunks.forEachIndexed { idx, chunk ->
-                                if (idx > 0) append("\n\n")
-                                if (!hasTranslatableText(chunk)) {
-                                    append(chunk)
-                                } else {
-                                    val (masked, urls) = maskUrls(chunk)
-                                    val out = requestTranslation(
-                                        baseUrl = baseUrl,
-                                        backend = prefs.backend,
-                                        model = model,
-                                        text = masked,
-                                        targetLang = targetLang
-                                    )
-                                    append(unmaskUrls(out, urls))
-                                    onPartialResult?.invoke(this.toString())
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            val translated = MarkdownPreservingTranslator.translate(
+                markdown = content,
+                chunkLimit = chunkLimit,
+                translateText = { batchText ->
+                    requestTranslation(
+                        baseUrl = baseUrl,
+                        backend = prefs.backend,
+                        model = model,
+                        text = batchText,
+                        targetLang = targetLang
+                    )
+                },
+                onPartialResult = onPartialResult
+            )
             cacheMutex.withLock {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
                     val oldest = cache.entries.firstOrNull()?.key
@@ -281,54 +257,6 @@ class LocalTranslationService(
                 parsed.choices.firstOrNull()?.text?.trim()?.ifBlank { text } ?: text
             }
         }
-    }
-
-    /**
-     * Translates line comments (`//`, `#` excluding shebang `#!`, `--`) inside a fenced code block
-     * while leaving all executable code syntax untouched.
-     */
-    private suspend fun translateCodeBlockComments(
-        block: String,
-        baseUrl: String,
-        backend: TranslationBackend,
-        model: String,
-        targetLang: String
-    ): String {
-        val lines = block.split('\n')
-        if (lines.size <= 2) return block
-        val commentEntries = mutableListOf<Triple<Int, String, String>>()
-        for (i in 1 until lines.lastIndex) {
-            val line = lines[i]
-            val match = CODE_COMMENT_LINE_REGEX.matchEntire(line) ?: continue
-            val prefix = match.groupValues[1]
-            val commentBody = match.groupValues[2].trim()
-            if (prefix.trimStart().startsWith("#!")) continue
-            if (!hasTranslatableText(commentBody)) continue
-            commentEntries += Triple(i, prefix, commentBody)
-        }
-        if (commentEntries.isEmpty()) return block
-
-        val joined = commentEntries.joinToString("\n") { it.third }
-        val translatedJoined = runCatching {
-            requestTranslation(
-                baseUrl = baseUrl,
-                backend = backend,
-                model = model,
-                text = joined,
-                targetLang = targetLang
-            )
-        }.getOrNull() ?: return block
-        val translatedLines = translatedJoined.split('\n')
-        if (translatedLines.size != commentEntries.size) return block
-
-        val mutableLines = lines.toMutableList()
-        commentEntries.forEachIndexed { idx, (lineIdx, prefix, _) ->
-            val translatedBody = translatedLines[idx].trim()
-            if (translatedBody.isNotEmpty()) {
-                mutableLines[lineIdx] = "$prefix$translatedBody"
-            }
-        }
-        return mutableLines.joinToString("\n")
     }
 
     private suspend fun requestGoogleTranslate(text: String, targetLang: String): String {
@@ -426,26 +354,6 @@ class LocalTranslationService(
         internal const val ON_DEVICE_CHUNK_CHARS = 600
         internal const val GOOGLE_CHUNK_CHARS = 3000
         private const val MAX_OUTPUT_TOKENS = 768
-        private val CODE_COMMENT_LINE_REGEX = Regex("""^(\s*(?://|#(?!#)|--)\s?)(.+)$""")
-        private val URL_REGEX = Regex("""https?://[^\s)\]>"']+""")
-
-        internal fun maskUrls(text: String): Pair<String, List<String>> {
-            val urls = mutableListOf<String>()
-            val masked = URL_REGEX.replace(text) { match ->
-                val idx = urls.size
-                urls += match.value
-                "__URL_${idx}__"
-            }
-            return masked to urls
-        }
-
-        internal fun unmaskUrls(text: String, urls: List<String>): String {
-            var out = text
-            urls.forEachIndexed { idx, url ->
-                out = out.replace("__URL_${idx}__", url)
-            }
-            return out
-        }
         internal val PLAMO_STOP_TOKENS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
 
         internal fun createDefaultTranslationHttpClient(): HttpClient = createDefaultPlatformHttpClient {
