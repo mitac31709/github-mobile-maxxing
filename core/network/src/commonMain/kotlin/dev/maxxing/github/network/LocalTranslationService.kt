@@ -143,8 +143,8 @@ class LocalTranslationService(
                 prefs.modelName.trim().ifBlank { TranslationPreferences.DEFAULT_MODEL_NAME }
         }
         val targetLang = normalizeLanguageCode(prefs.targetLanguage)
-        val cacheKey = "v2|${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
-        val diskKey = "tr_v2_${cacheKey.hashCode().toUInt().toString(16)}_${content.length}"
+        val cacheKey = "v3|${prefs.backend.name}|$baseUrl|$model|$targetLang|${content.hashCode()}|${content.length}"
+        val diskKey = "tr_v3_${cacheKey.hashCode().toUInt().toString(16)}_${content.length}"
 
         cacheMutex.withLock {
             cache[cacheKey]?.let { return Result.success(it) }

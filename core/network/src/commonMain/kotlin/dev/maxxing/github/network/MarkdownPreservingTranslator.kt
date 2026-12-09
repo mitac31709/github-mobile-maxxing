@@ -223,28 +223,58 @@ internal object MarkdownPreservingTranslator {
             // 5. Prefixed structural lines: blockquotes, ATX headings, task lists, bullet/ordered lists
             val prefixParts = splitStructuralPrefix(line)
             if (prefixParts != null) {
-                val (prefix, content, suffix) = prefixParts
+                val (prefix, firstContent, suffix) = prefixParts
+                val isHeading = ATX_HEADING_PREFIX_REGEX.containsMatchIn(prefix)
+                val merged = StringBuilder(firstContent)
+                var lastRawLine = line
+                i++
+                // Merge soft-wrapped continuation lines of a list item (not headings or hard breaks)
+                if (!isHeading && !endsWithHardBreak(lastRawLine) && !isHtmlBlockBoundaryLine(lastRawLine)) {
+                    while (i < lines.size) {
+                        val nextLine = lines[i]
+                        if (!canMergeAsContinuation(nextLine)) break
+                        merged.append(' ').append(nextLine.trim())
+                        lastRawLine = nextLine
+                        i++
+                        if (endsWithHardBreak(lastRawLine) || isHtmlBlockBoundaryLine(lastRawLine)) break
+                    }
+                }
+                val content = merged.toString()
                 if (hasTranslatableProse(content)) {
                     val slotIdx = addSlot(content, singleLine = true)
                     blocks += MdBlock.PrefixedLine(prefix, suffix, slotIdx)
                 } else {
-                    blocks += MdBlock.Verbatim(listOf(line))
+                    blocks += MdBlock.Verbatim(listOf("$prefix$content$suffix"))
                 }
-                i++
                 continue
             }
 
-            // 6. Regular prose line (preserve leading indentation verbatim)
+            // 6. Regular prose paragraph (merge soft-wrapped consecutive prose lines with same indent)
             val indentLen = line.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) line.length else it }
             val indent = line.substring(0, indentLen)
-            val content = line.substring(indentLen)
+            val merged = StringBuilder(line.substring(indentLen))
+            var lastRawLine = line
+            val rawLines = mutableListOf(line)
+            i++
+            if (!endsWithHardBreak(lastRawLine) && !isHtmlBlockBoundaryLine(lastRawLine)) {
+                while (i < lines.size) {
+                    val nextLine = lines[i]
+                    if (!canMergeAsProseParagraphLine(nextLine, indent, lines, i)) break
+                    merged.append(' ').append(nextLine.trim())
+                    rawLines += nextLine
+                    lastRawLine = nextLine
+                    i++
+                    if (endsWithHardBreak(lastRawLine) || isHtmlBlockBoundaryLine(lastRawLine)) break
+                }
+            }
+            val content = merged.toString()
             if (hasTranslatableProse(content)) {
                 val slotIdx = addSlot(content, singleLine = true)
                 blocks += MdBlock.ProseLine(indent, slotIdx)
             } else {
-                blocks += MdBlock.Verbatim(listOf(line))
+                blocks += MdBlock.Verbatim(rawLines)
             }
-            i++
+            continue
         }
 
         return ParsedDocument(blocks, slots)
@@ -652,7 +682,17 @@ internal object MarkdownPreservingTranslator {
         var out = translated
 
         if (tokens.isNotEmpty()) {
-            // 1. Restore Markdown links where translator inserted spaces around ]( or ][
+            // 1. Restore Markdown links where translator converted [label] to fullwidth 【label】/［label］ or added spaces/fullwidth parens
+            out = FULLWIDTH_LINK_DEST_TOKEN_REGEX.replace(out) { m ->
+                val label = m.groupValues[1]
+                val idx = m.groupValues[2].toIntOrNull()
+                if (idx != null && idx in tokens.indices) "[$label](${tokens[idx]})" else m.value
+            }
+            out = FULLWIDTH_LINK_REF_TOKEN_REGEX.replace(out) { m ->
+                val label = m.groupValues[1]
+                val idx = m.groupValues[2].toIntOrNull()
+                if (idx != null && idx in tokens.indices) "[$label][${tokens[idx]}]" else m.value
+            }
             out = LINK_DEST_TOKEN_REGEX.replace(out) { m ->
                 val idx = m.groupValues[1].toIntOrNull()
                 if (idx != null && idx in tokens.indices) "](${tokens[idx]})" else m.value
@@ -775,6 +815,52 @@ internal object MarkdownPreservingTranslator {
             sb.append(segment, cursor, segment.length)
         }
         return sb.toString()
+    }
+
+    private fun endsWithHardBreak(line: String): Boolean =
+        line.endsWith("  ") || line.endsWith("\\") || HTML_BR_END_REGEX.containsMatchIn(line)
+
+    private fun isHtmlBlockBoundaryLine(line: String): Boolean {
+        val t = line.trim()
+        return t.startsWith("<") || t.endsWith(">") && HTML_BLOCK_TAG_REGEX.containsMatchIn(t)
+    }
+
+    private fun isStructuralLineStart(line: String): Boolean {
+        val trimmed = line.trimStart()
+        return line.isBlank() ||
+            FENCE_OPEN_REGEX.matches(trimmed) ||
+            trimmed.startsWith("<!--") ||
+            HORIZONTAL_RULE_REGEX.matches(line) ||
+            SETEXT_UNDERLINE_REGEX.matches(line) ||
+            REFERENCE_DEF_REGEX.matches(line) ||
+            GITHUB_ALERT_HEADER_REGEX.matches(line) ||
+            splitStructuralPrefix(line) != null
+    }
+
+    private fun canMergeAsContinuation(nextLine: String): Boolean {
+        if (isStructuralLineStart(nextLine)) return false
+        if (isHtmlBlockBoundaryLine(nextLine)) return false
+        // Must be indented or plain continuation prose (not a non-translatable pure badge/tag line)
+        return hasTranslatableProse(nextLine)
+    }
+
+    private fun canMergeAsProseParagraphLine(
+        nextLine: String,
+        expectedIndent: String,
+        allLines: List<String>,
+        nextIdx: Int
+    ): Boolean {
+        if (isStructuralLineStart(nextLine)) return false
+        if (isHtmlBlockBoundaryLine(nextLine)) return false
+        val indentLen = nextLine.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) nextLine.length else it }
+        if (nextLine.substring(0, indentLen) != expectedIndent) return false
+        // Do not merge a Setext heading line or table header with the preceding paragraph
+        if (nextIdx + 1 < allLines.size) {
+            val following = allLines[nextIdx + 1]
+            if (SETEXT_UNDERLINE_REGEX.matches(following)) return false
+            if ('|' in nextLine && isTableSeparatorRow(following)) return false
+        }
+        return hasTranslatableProse(nextLine)
     }
 
     private fun isMarkdownPunctuation(ch: Char): Boolean =
@@ -915,9 +1001,13 @@ internal object MarkdownPreservingTranslator {
     private val URL_REGEX = Regex("""https?://[^\s)\]>"']+""")
     private val EMOJI_SHORTCODE_REGEX = Regex(""":[a-zA-Z0-9_+-]+:""")
 
-    private val LINK_DEST_TOKEN_REGEX = Regex("""\]\s*\(\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*\)""")
-    private val LINK_REF_TOKEN_REGEX = Regex("""\]\s*\[\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*\]""")
+    private val FULLWIDTH_LINK_DEST_TOKEN_REGEX = Regex("""[【［]([^】］\n]+?)[】］]\s*[（(]\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*[）)]""")
+    private val FULLWIDTH_LINK_REF_TOKEN_REGEX = Regex("""[【［]([^】］\n]+?)[】］]\s*[【［\[]\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*[】］\]]""")
+    private val LINK_DEST_TOKEN_REGEX = Regex("""\]\s*[（(]\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*[）)]""")
+    private val LINK_REF_TOKEN_REGEX = Regex("""\]\s*[【［\[]\s*[Xx][Mm][Dd]\s*(\d+)\s*[Xx]\s*[】］\]]""")
     private val TOKEN_RESTORE_REGEX = Regex("""[Xx][Mm][Dd]\s*(\d+)\s*[Xx]""")
+    private val HTML_BR_END_REGEX = Regex("""<br\s*/?>\s*$""", RegexOption.IGNORE_CASE)
+    private val HTML_BLOCK_TAG_REGEX = Regex("""</?(?:p|div|center|details|summary|table|thead|tbody|tr|th|td|ul|ol|li|h[1-6]|section|article|header|footer|figure|picture|hr)\b[^>]*>""", RegexOption.IGNORE_CASE)
 
     private val SPLIT_BOLD_REGEX = Regex("""\*\s+\*([^*\n]+?)\*\s+\*""")
 }

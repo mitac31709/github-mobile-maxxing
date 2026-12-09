@@ -296,4 +296,53 @@ class LocalTranslationServiceTest {
 
         assertEquals("# TR:Title\n\n- TR:First\n- TR:Second", out)
     }
+
+    @Test
+    fun restoresFullwidthBracketLinksAndMergesSoftWrappedParagraphs() = runTest {
+        val capturedQueries = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val q = (request.body as? FormDataContent)?.formData?.get("q").orEmpty()
+            capturedQueries += q
+            val translated = q.split('\n').joinToString("\n") { line ->
+                when {
+                    line.contains("originates from [Google Japanese Input](XMD0X)") ->
+                        "このプロジェクトは【Google日本語入力】（XMD0X）に由来します。"
+                    line.contains("First line continues here.") ->
+                        "1行目がここに続きます。"
+                    else -> line
+                }
+            }
+            respond(
+                content = """[[[${Json.encodeToString(translated)},"orig",null,null,10]]]""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = LocalTranslationService(createClient(engine))
+        val prefs = TranslationPreferences(
+            enabled = true,
+            backend = TranslationBackend.GOOGLE_TRANSLATE,
+            targetLanguage = "ja"
+        )
+        val input = """
+            This project
+            originates from [Google Japanese Input](http://www.google.com/intl/ja/ime/).
+
+            1. First line
+               continues here.
+        """.trimIndent()
+
+        val out = service.translateMarkdown(input, prefs).getOrThrow()
+
+        assertTrue(
+            out.contains("[Google日本語入力](http://www.google.com/intl/ja/ime/)"),
+            "Fullwidth brackets were not restored to ASCII Markdown link:\n$out"
+        )
+        assertTrue(
+            out.contains("1. 1行目がここに続きます。"),
+            "Soft-wrapped list item continuation was not merged:\n$out"
+        )
+        assertEquals(1, capturedQueries.size)
+        assertEquals(2, capturedQueries[0].split('\n').size)
+    }
 }
